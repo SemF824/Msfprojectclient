@@ -1,3 +1,4 @@
+// src/app/pages/ProjectDetail.tsx
 import { useParams, Link } from "react-router";
 import { motion } from "motion/react";
 import {
@@ -14,25 +15,81 @@ import {
   Church,
   Palmtree,
   Briefcase,
-  Download, // <-- AJOUT DE DOWNLOAD
+  Download,
+  ShieldCheck,
+  LandPlot,
+  Compass,
+  UserCheck,
+  Radio,
 } from "lucide-react";
-import { useSEO } from "../../hooks/useSEO"; // <-- AJOUT DU HOOK SEO
+import { useSEO } from "../../hooks/useSEO";
+
+const KOUNDA_TELEMETRY = [
+  {
+    label: "Immatriculation Titre Foncier Mère & Purge Coutumière (600 ha)",
+    percent: 100,
+    status: "Certifié & Acté",
+    detail: "Propriété juridique intégrale détenue par MSF Congo, vérifiable en étude notariale.",
+  },
+  {
+    label: "Plan de Lotissement & Bornage Contradictoire — Tranche Prioritaire Diaspora",
+    percent: 100,
+    status: "Lots Bornés",
+    detail: "Piquets béton implantés, numérotation cadastrale parcelles 400 m², 500 m² et 800 m².",
+  },
+  {
+    label: "Ouverture & Terrassement des Voiries Primaires (Accès Route Côtière CORAF)",
+    percent: 85,
+    status: "En phase active",
+    detail: "Liaison directe à 15 minutes du centre-ville de Pointe-Noire.",
+  },
+  {
+    label: "Déploiement Réseaux Eau (SNDE), Électricité (E2C) & Drainage Pluvial",
+    percent: 65,
+    status: "Déploiement par îlots",
+    detail: "Viabilisation progressive synchronisée avec la livraison des premiers lots résidentiels.",
+  },
+];
+
+const KOUNDA_FIELD_LOGS = [
+  {
+    date: "Campagne Actuelle (2026)",
+    badge: "Tranche Diaspora Ouverte",
+    title: "Commercialisation des lots viabilisés dès 7 500 000 FCFA & Délégation Visite Proche",
+    description:
+      "Ouverture du quota de parcelles titrées réservées à la diaspora congolaise avec protocole d'inspection sur site par un proche mandaté à Pointe-Noire.",
+  },
+  {
+    date: "Relevé Géomètre & Drone",
+    badge: "Validation Cadastrale",
+    title: "implantation des bornes physiques et piquetage de la Zone A (Littoral Kounda)",
+    description:
+      "Identification individuelle de chaque lot sur le plan de masse officiel permettant la réservation à distance sans risque de chevauchement.",
+  },
+  {
+    date: "Travaux d'Infrastructures",
+    badge: "Génie Civil",
+    title: "Connexion au corridor côtier CORAF et calibrage des artères principales",
+    description:
+      "Sécurisation des accès routiers toutes saisons reliant le site de Kounda au centre d'affaires de Pointe-Noire en 15 minutes.",
+  },
+];
 
 const projectsData = {
   tchikobo: {
     id: 1,
     name: "Lotissement ROC de Tchikobo",
     location: "Pointe-Noire",
-    tagline: "300 Logements Haut Standing",
-    status: "Achevé",
+    tagline: "300+ Logements Haut Standing Livrés (Preuve par l'exemple)",
+    status: "Achevé & Habité",
     statusColor: "emerald",
     hero: "https://images.unsplash.com/photo-1613490493576-7fde63acd811?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxtb2Rlcm4lMjByZXNpZGVudGlhbCUyMGRldmVsb3BtZW50fGVufDF8fHx8MTc3NjI3MTEwNHww&ixlib=rb-4.1.0&q=80&w=1080",
     description:
-      "La société MAISONS SANS FRONTIERES CONGO (MSF Congo) en apportant une solution aux problèmes majeurs d'infrastructure et d'assainissement dans les villes du Congo, au travers des grands travaux déjà réalisés dans le bassin de TCHIKOBO à Pointe-Noire, conformément aux documents d'urbanisme (plans directeurs) ambitionne de donner au Congo un ensemble immobilier de grande envergure.",
+      "La société MAISONS SANS FRONTIÈRES CONGO (MSF Congo), en apportant une solution durable aux défis d'infrastructure et d'assainissement urbain dans le bassin de TCHIKOBO à Pointe-Noire, a livré un quartier résidentiel et tertiaire complet qui constitue aujourd'hui la référence absolue du promoteur.",
     intro:
-      "Cet ensemble cohérent regroupe une zone d'activités tertiaires et une zone résidentielle de grand standing en harmonie avec son environnement.",
+      "Cet ensemble cohérent regroupe une zone d'activités tertiaires et plus de 300 résidences de grand standing déjà habitées au cœur de Pointe-Noire.",
     quote:
-      "Ce qui fut jadis une grande vasière est aujourd'hui un quartier moderne. Un rêve s'est matérialisé en ambition et est devenu une réalité.",
+      "Ce qui fut jadis une grande vasière est aujourd'hui un quartier moderne. Tchikobo est la preuve concrète de la capacité d'exécution de MSF Congo.",
     stats: [
       { label: "Logements Livrés", value: "300+", icon: Home },
       { label: "Immeubles", value: "16", icon: Building2 },
@@ -41,133 +98,141 @@ const projectsData = {
     ],
     features: [
       {
-        title: "Zone Résidentielle",
+        title: "Zone Résidentielle Livrée",
         description:
-          "Plus de 300 logements de grand standing déjà livrés dans une zone résidentielle harmonieuse.",
+          "Plus de 300 logements de grand standing déjà construits, titrés et habités dans un cadre sécurisé.",
         icon: Home,
       },
       {
-        title: "Zone Tertiaire",
+        title: "Zone Tertiaire Active",
         description:
-          "16 grands immeubles de 8+ étages comprenant bureaux, commerces, banques, hôtels et logements collectifs.",
+          "16 grands immeubles comprenant bureaux, commerces, banques, hôtels et logements collectifs.",
         icon: Building2,
       },
       {
-        title: "Infrastructure Moderne",
+        title: "Infrastructure Pérenne",
         description:
-          "Voiries, réseaux d'eau et d'électricité assurant une parfaite distribution sur l'ensemble du complexe.",
+          "Voiries bitumées, réseaux d'eau et d'électricité assurant une parfaite distribution sur l'ensemble du complexe.",
         icon: CheckCircle2,
       },
     ],
     timeline: [
-      { year: "2014", event: "Lancement du projet" },
-      { year: "2015-2020", event: "Construction de 300+ logements" },
-      { year: "Aujourd'hui", event: "Projet achevé et livré" },
+      { year: "Phase 1", event: "Assainissement intégral du bassin de Tchikobo" },
+      { year: "Phase 2", event: "Construction et livraison de plus de 300 logements" },
+      { year: "Aujourd'hui", event: "Quartier de référence achevé, habité et valorisé" },
     ],
   },
   antonetti: {
     id: 2,
     name: "Rond-point d'Antonetti",
     location: "Place Antonetti, Pointe-Noire",
-    tagline: "Don à la Municipalité",
+    tagline: "Ouvrage d'Infrastructures Publiques Offert à la Ville",
     status: "Achevé",
     statusColor: "emerald",
     hero: "https://images.unsplash.com/photo-1774281178828-25e0b401bbee?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxyb3VuZGFib3V0JTIwdHJhZmZpYyUyMGNpcmNsZSUyMG1vZGVybiUyMHVyYmFufGVufDF8fHx8MTc3NjI4NjA5MXww&ixlib=rb-4.1.0&q=80&w=1080",
     description:
-      "Depuis le 15 février 2017, les travaux du rond-point de TCHIKOBO à Pointe-Noire sont terminés. Il est dorénavant opérationnel. L'ouverture de l'avenue principale qui reliera l'avenue du Général De Gaulle, à l'avenue de Loango, en traversant le « Lotissement ROC de TCHIKOBO », offre une nouvelle physionomie au centre-ville.",
+      "Ouvrage majeur de génie civil réalisé par MSF Congo à Pointe-Noire. L'ouverture de l'avenue principale reliant l'avenue du Général De Gaulle à l'avenue de Loango, en traversant le Lotissement ROC de Tchikobo, témoigne de la solidité technique et financière de Maisons Sans Frontières.",
     intro:
-      "La modernisation et le développement durable de la ville de Pointe-Noire sont en marche et suivent leurs cours.",
+      "La modernisation et le désenclavement urbain de Pointe-Noire portés par un acteur privé engagé depuis 2001.",
     quote:
-      "Un ouvrage d'importance particulière pour la ville et son agglomération, conçu pour assurer une continuité urbaine des aménagements futurs.",
+      "Un ouvrage d'importance stratégique pour la ville et son agglomération, conçu pour assurer la continuité urbaine des aménagements futurs.",
     stats: [
-      { label: "Première Pierre", value: "2014", icon: Calendar },
-      { label: "Achèvement", value: "2017", icon: CheckCircle2 },
-      { label: "Financement", value: "MSF", icon: Building2 },
-      { label: "Type", value: "Don", icon: Users },
+      { label: "Maître d'Ouvrage", value: "MSF Congo", icon: Building2 },
+      { label: "Statut", value: "Opérationnel", icon: CheckCircle2 },
+      { label: "Financement", value: "100% MSF", icon: ShieldCheck },
+      { label: "Vocation", value: "Intérêt Public", icon: Users },
     ],
     features: [
       {
         title: "Don à la Municipalité",
         description:
-          "Entièrement financé par MSF Congo et offert à la ville de Pointe-Noire.",
+          "Entièrement financé par les fonds propres de MSF Congo et offert à la ville de Pointe-Noire.",
         icon: CheckCircle2,
       },
       {
         title: "Continuité Urbaine",
         description:
-          "Ouvrage conçu pour assurer une continuité urbaine des aménagements futurs.",
+          "Jonction structurante entre l'avenue du Général De Gaulle et l'avenue de Loango.",
         icon: Building2,
       },
       {
-        title: "Nouvelle Physionomie",
+        title: "Savoir-Faire Génie Civil",
         description:
-          "L'avenue principale offre une nouvelle physionomie au centre-ville.",
+          "Démonstration de la maîtrise des grands travaux de voirie et réseaux divers (VRD) par MSF.",
         icon: Home,
       },
     ],
     timeline: [
       {
-        year: "08/08/2014",
-        event:
-          "Pose symbolique de la première pierre en présence du Député-Maire Roland BOUITY VIAUDO",
+        year: "Lancement",
+        event: "Pose de la première pierre en présence des autorités municipales de Pointe-Noire",
       },
-      { year: "2014-2017", event: "Construction de l'imposant rond-point" },
-      { year: "15/02/2017", event: "Achèvement et mise en service" },
+      { year: "Exécution", event: "Travaux lourds de voirie, drainage et aménagement urbain" },
+      { year: "Livraison", event: "Mise en service officielle et rétrocession à la ville" },
     ],
   },
   caraibes: {
     id: 3,
-    name: "Les Résidences Caraïbes",
-    location: "Kounda - La Nouvelle Ville",
-    tagline: "Le Projet Titanesque",
-    status: "En Cours",
+    name: "Les Résidences Caraïbes (Kounda)",
+    location: "Kounda — Littoral Nord, Pointe-Noire",
+    tagline: "Parcelles Viabilisées Titrées dès 7,5M FCFA & Villas Clé en Main",
+    status: "Commercialisation 2026 Ouverte",
     statusColor: "blue",
     hero: "https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxjb2FzdGFsJTIwdXJiYW4lMjBkZXZlbG9wbWVudHxlbnwxfHx8fDE3NzYyNzExMDR8MA&ixlib=rb-4.1.0&q=80&w=1080",
     description:
-      "Dans la nouvelle ville de Kounda, le projet les « Résidences Caraïbes » intègre parfaitement le plan directeur de la ville de Pointe-Noire. Situé à 15 minutes du centre-ville, en empruntant une nouvelle route le long du littoral (CORAF), le projet de 3000 maisons de divers standing est dans un site de 600 hectares environ, avec une vue imprenable sur la baie et le port de Pointe-Noire.",
+      "Au cœur de la nouvelle extension balnéaire de Kounda, le programme « Résidences Caraïbes » s'inscrit dans le schéma directeur officiel de Pointe-Noire. Situé à seulement 15 minutes du centre-ville par la nouvelle route côtière CORAF, ce domaine titré de 600 hectares surplombe la baie et le port de Pointe-Noire.",
     intro:
-      "Cette nouvelle ville répond à l'extension urbaine du centre-ville de Pointe-Noire, à l'horizon 2020. Cette nouvelle ville sera entièrement viabilisée (eau, électricité, routes et réseaux d'assainissement), selon un aménagement urbain en harmonie avec son environnement, conformément aux normes internationales.",
+      "Conçu pour offrir à la diaspora congolaise et aux investisseurs internationaux un accès sécurisé au foncier titré : acquérez votre terrain viabilisé borné (dès 7 500 000 FCFA / ~11 400 €) ou confiez à MSF la construction clé en main de votre logement locatif T2/T3 ou villa de prestige.",
     quote:
-      "Tel que le lotissement ROC de TCHIKOBO, au centre-ville de Pointe-Noire, les habitants du lotissement les « Résidences Caraïbes » bénéficieront de la proximité d'une zone tertiaire au centre de la ville.",
+      "Chaque acquéreur bénéficie de la sécurité du Titre Foncier Mère MSF Congo, d'une transaction par-devant notaire et de la possibilité de mandater un proche à Pointe-Noire pour inspecter son lot avant tout engagement.",
     stats: [
-      { label: "Superficie", value: "600 ha", icon: Home },
-      { label: "Logements", value: "3 000", icon: Building2 },
-      { label: "Trajet Centre", value: "15 min", icon: MapPin },
-      { label: "Vue", value: "Baie & Port", icon: Palmtree },
+      { label: "Domaine Titré", value: "600 ha", icon: LandPlot },
+      { label: "Terrain Viabilisé", value: "Dès 7,5M", icon: ShieldCheck },
+      { label: "Accès Centre-Ville", value: "15 min", icon: MapPin },
+      { label: "Potentiel Global", value: "3 000 lots", icon: Building2 },
     ],
     features: [
       {
-        title: "Zone Tertiaire Centrale",
+        title: "Sécurité Juridique & Titre Foncier",
         description:
-          "Hôtellerie, sports, administrations, commerces, éducation, santé, religions, loisirs, ainsi qu'un parc animalier.",
-        icon: ShoppingBag,
+          "Titre Foncier Mère détenu par MSF Congo, arrêté de lotissement approuvé et cession par acte authentique notarié.",
+        icon: ShieldCheck,
       },
       {
-        title: "Route Côtière CORAF",
+        title: "Route Côtière CORAF (15 min)",
         description:
-          "Accès via une nouvelle route le long du littoral, à seulement 15 minutes du centre-ville.",
+          "Liaison directe et rapide avec le centre-ville de Pointe-Noire le long du littoral atlantique.",
         icon: MapPin,
       },
       {
-        title: "Viabilisation Complète",
+        title: "Viabilisation & Bornage Physique",
         description:
-          "Eau, électricité, routes et réseaux d'assainissement selon les normes internationales.",
+          "Parcelles bornées avec piquets béton, voiries terrassées, réseaux d'eau (SNDE) et d'électricité (E2C).",
         icon: CheckCircle2,
       },
       {
-        title: "Vue Imprenable",
+        title: "Pôle Urbain Complet & Vue Mer",
         description:
-          "Situé avec une vue exceptionnelle sur la baie et le port autonome de Pointe-Noire.",
+          "Zone résidentielle couplée à un pôle tertiaire (commerces, santé, écoles, loisirs) avec vue dégagée sur la baie.",
         icon: Palmtree,
       },
     ],
     timeline: [
-      { year: "Octobre 2014", event: "Début des travaux de viabilisation" },
-      { year: "Janvier 2015", event: "Lancement de la commercialisation" },
-      { year: "Août 2015", event: "Construction des premières maisons" },
       {
-        year: "En cours",
-        event: "Développement progressif de la nouvelle ville",
+        year: "Phase 1 — Complétée",
+        event: "Sécurisation du Titre Foncier Mère (600 ha), études topographiques et approbation du plan directeur",
+      },
+      {
+        year: "Phase 2 — Complétée",
+        event: "Ouverture des axes routiers primaires (connexion CORAF) et bornage contradictoire de la Tranche 1",
+      },
+      {
+        year: "2026 — En cours",
+        event: "Commercialisation de la Tranche Prioritaire Diaspora (Terrains viabilisés dès 7,5M FCFA & constructions T2/T3/Villas)",
+      },
+      {
+        year: "2026 - 2027",
+        event: "Livraison échelonnée des lots viabilisés, raccordements réseaux et suivi de chantier mensuel par drone",
       },
     ],
   },
@@ -175,16 +240,16 @@ const projectsData = {
     id: 4,
     name: "Complexe Résidentiel ROC BIMÉ",
     location: "Mont Barnier, Brazzaville",
-    tagline: "1 200 Logements à la Capitale",
-    status: "En Cours",
+    tagline: "1 200 Logements & Parcelles dans la Capitale",
+    status: "En Développement",
     statusColor: "blue",
     hero: "https://images.unsplash.com/photo-1582407947304-fd86f028f716?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxtb2Rlcm4lMjBhcGFydG1lbnQlMjBjb21wbGV4fGVufDF8fHx8MTc3NjI3MTEwNHww&ixlib=rb-4.1.0&q=80&w=1080",
     description:
-      "À Brazzaville, nous avons le complexe résidentiel « ROC-BIME », un projet de construction de 1200 logements, situé dans la banlieue nord (Mont-Barnier), à environ 15 minutes du centre-ville, dans un domaine de 150 hectares.",
+      "À Brazzaville, le complexe résidentiel « ROC-BIMÉ » déploie un programme d'envergure de 1 200 logements situé dans la banlieue nord (Mont-Barnier), à 15 minutes du centre-ville, sur un domaine maîtrisé de 150 hectares.",
     intro:
-      "Un projet stratégique pour répondre à la croissance urbaine de Brazzaville avec des standards de qualité MSF. Zone résidentielle et tertiaire cadrant avec les Zones Économiques Spéciales.",
+      "Un programme stratégique conçu pour répondre à la forte demande locative et résidentielle de Brazzaville avec les standards d'ingénierie de MSF Congo.",
     quote:
-      "L'engagement de la construction du complexe ROC BIMÉ répond pleinement aux objectifs du développement économique durable du Congo, tels que programmés par le Gouvernement.",
+      "Le complexe ROC BIMÉ accompagne l'expansion urbaine moderne de Brazzaville en offrant un cadre de vie structuré, viabilisé et sécurisé.",
     stats: [
       { label: "Superficie", value: "150 ha", icon: Home },
       { label: "Logements", value: "1 200", icon: Building2 },
@@ -195,25 +260,25 @@ const projectsData = {
       {
         title: "Voiries & Réseaux",
         description:
-          "Des voiries, des réseaux d'eau et d'électricité qui assurent une parfaite distribution sur l'ensemble du complexe.",
+          "Voiries structurées, réseaux d'eau et d'électricité dimensionnés pour l'ensemble du domaine.",
         icon: CheckCircle2,
       },
       {
         title: "Zone Commune Complète",
         description:
-          "Supermarchés, magasins, restaurants, écoles, administrations, centres de santé, pharmacies, bibliothèques, centres de cultes, centres de loisirs, business center.",
+          "Supermarchés, commerces, écoles, centres de santé, pharmacies et business center intégrés.",
         icon: ShoppingBag,
       },
       {
-        title: "Espaces Aménagés",
+        title: "Espaces Verts Aménagés",
         description:
-          "Parc zoologique, jardins publics, zones piétonnes et espaces verts pour le bien-être des résidents.",
+          "Jardins publics, allées piétonnes et espaces de loisirs pour la qualité de vie des résidents.",
         icon: Palmtree,
       },
       {
-        title: "Zones Résidentielles",
+        title: "Typologies Variées",
         description:
-          "Villas de plusieurs types répondant aux besoins variés des familles congolaises.",
+          "Parcelles viabilisées, logements économiques T2/T3 et villas familiales de standing.",
         icon: Home,
       },
     ],
@@ -227,30 +292,30 @@ const projectsData = {
       { name: "Centres de Cultes", icon: Church },
       { name: "Centres de Loisirs", icon: Palmtree },
       { name: "Business Center", icon: Briefcase },
-      { name: "Parc Zoologique", icon: Palmtree },
+      { name: "Parc Paysager", icon: Palmtree },
       { name: "Jardins Publics", icon: Palmtree },
       { name: "Zones Piétonnes", icon: Home },
     ],
     timeline: [
-      { year: "2014", event: "Annonce du projet de 1 200 logements" },
-      { year: "T3 2014", event: "Début des travaux prévu" },
-      { year: "En cours", event: "Développement du complexe résidentiel" },
+      { year: "Étape 1", event: "Maîtrise foncière des 150 hectares à Mont-Barnier" },
+      { year: "Étape 2", event: "Études d'urbanisme et tracé des voiries primaires" },
+      { year: "En cours", event: "Développement progressif par tranches résidentielles" },
     ],
   },
   oyo: {
     id: 5,
     name: "Projet DNS d'Oyo",
-    location: "Oyo, Nord du Congo",
-    tagline: "Joyau Architectural du Nord",
-    status: "Long Terme",
+    location: "Oyo, Département de la Cuvette",
+    tagline: "Pôle Résidentiel & Commercial Régional (30 ha)",
+    status: "Développement Régional",
     statusColor: "amber",
     hero: "https://images.unsplash.com/photo-1771457362598-69d9dd69404b?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxyZXNpZGVudGlhbCUyMGRldmVsb3BtZW50JTIwYWZyaWNhJTIwaG91c2VzfGVufDF8fHx8MTc3NjI4NjA5M3ww&ixlib=rb-4.1.0&q=80&w=1080",
     description:
-      "Le projet DNS D'OYO est un véritable joyau architectural dont MAISONS SANS FRONTIÈRES, projette d'ériger dans la ville D'OYO au nord du Congo, sur un espace total de 30 ha pour environ 300 maisons. Comprenant tout aussi une zone tertiaire (commerciale) et une zone résidentielle.",
+      "Le programme DNS d'Oyo s'étend sur 30 hectares au nord du Congo pour accueillir environ 300 résidences modernes ainsi qu'un pôle commercial structurant.",
     intro:
-      "L'activité de promotion immobilière que développe la société MAISONS SANS FRONTIERES CONGO (MSF Congo) créatrice d'emplois et génératrice de ressources, exige des compétences, des techniques et un savoir faire à la hauteur des exigences des partenaires économiques et des acquéreurs.",
+      "L'engagement de MSF Congo pour un aménagement équilibré du territoire national à travers des infrastructures durables.",
     quote:
-      "Un projet à long terme pour apporter l'habitat de qualité au-delà des grandes villes et assurer un développement territorial équilibré du Congo.",
+      "Apporter la sécurité foncière et la qualité de construction MSF au cœur des pôles économiques régionaux du Congo.",
     stats: [
       { label: "Superficie", value: "30 ha", icon: Home },
       { label: "Logements", value: "300", icon: Building2 },
@@ -261,25 +326,25 @@ const projectsData = {
       {
         title: "Zone Tertiaire",
         description:
-          "Zone commerciale complète pour les besoins quotidiens des résidents et de la région.",
+          "Espace commercial dédié aux services, banques et commerces de proximité.",
         icon: ShoppingBag,
       },
       {
         title: "Zone Résidentielle",
         description:
-          "300 maisons de qualité apportant le standard MSF dans le nord du Congo.",
+          "300 résidences conçues selon les normes techniques de MSF Congo.",
         icon: Home,
       },
       {
-        title: "Développement Régional",
+        title: "Rayonnement Régional",
         description:
-          "Présence affirmée dans le département de la Cuvette pour un développement territorial équilibré.",
+          "Implantation stratégique accompagnant le dynamisme économique d'Oyo.",
         icon: MapPin,
       },
     ],
     timeline: [
-      { year: "2014", event: "Annonce du projet DNS d'Oyo" },
-      { year: "Long terme", event: "Projet à développement progressif" },
+      { year: "Phase 1", event: "Acquisition foncière et études architecturales (30 ha)" },
+      { year: "Perspective", event: "Aménagement progressif des îlots résidentiels et commerciaux" },
     ],
   },
 };
@@ -287,8 +352,8 @@ const projectsData = {
 export default function ProjectDetail() {
   const { slug } = useParams();
   const project = slug ? projectsData[slug as keyof typeof projectsData] : null;
+  const isCaraibes = slug === "caraibes";
 
-  // L'INJECTION SEO QUI PARLERA A GOOGLE
   useSEO({
     title: project ? `Projet ${project.name}` : "Projet Immobilier",
     description: project
@@ -312,19 +377,19 @@ export default function ProjectDetail() {
   return (
     <div className="min-h-screen bg-[#0a0f1e]">
       {/* Hero Section */}
-      <section className="relative h-[60vh] min-h-[500px]">
+      <section className="relative h-[65vh] min-h-[540px]">
         <img
           src={project.hero}
           alt={project.name}
           className="w-full h-full object-cover"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#0a0f1e] via-[#0a0f1e]/50 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#0a0f1e] via-[#0a0f1e]/60 to-transparent" />
 
         <div className="absolute inset-0 flex items-end">
           <div className="container mx-auto px-6 pb-16">
             <Link
               to="/"
-              className="inline-flex items-center gap-2 text-white/80 hover:text-white mb-8 transition-colors"
+              className="inline-flex items-center gap-2 text-white/80 hover:text-white mb-6 transition-colors"
             >
               <ArrowLeft className="w-5 h-5" />
               <span>Retour aux projets</span>
@@ -336,7 +401,7 @@ export default function ProjectDetail() {
               transition={{ duration: 0.6 }}
             >
               <div
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-full backdrop-blur-md border mb-4 ${
+                className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full backdrop-blur-md border mb-4 text-xs sm:text-sm font-bold ${
                   project.statusColor === "emerald"
                     ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-300"
                     : project.statusColor === "blue"
@@ -347,26 +412,39 @@ export default function ProjectDetail() {
                 {project.status}
               </div>
 
-              <h1 className="text-4xl md:text-6xl text-white mb-4">
+              <h1 className="text-3xl sm:text-5xl md:text-6xl font-bold text-white mb-3">
                 {project.name}
               </h1>
 
-              <div className="flex items-center gap-2 text-gray-300 mb-4">
+              <div className="flex items-center gap-2 text-gray-300 mb-3">
                 <MapPin className="w-5 h-5 text-[#d4af37]" />
-                <span className="text-xl">{project.location}</span>
+                <span className="text-base sm:text-xl">{project.location}</span>
               </div>
 
-              <p className="text-2xl text-[#d4af37] mb-6">{project.tagline}</p>
+              <p className="text-lg sm:text-2xl text-[#d4af37] font-semibold mb-6">
+                {project.tagline}
+              </p>
 
-              {/* LE PREMIER BOUTON DE BROCHURE (Visible dès l'arrivée si c'est Caraïbes) */}
-              <a
-                href="/brochure-caraibes.pdf"
-                download="Brochure_Residences_Caraibes_MSF.pdf"
-                className="inline-flex items-center gap-3 px-6 py-3 bg-[#d4af37] text-[#0a0f1e] rounded-xl font-bold hover:shadow-lg hover:shadow-[#d4af37]/30 hover:-translate-y-0.5 transition-all"
-              >
-                <Download className="w-5 h-5" />
-                Télécharger la Brochure
-              </a>
+              <div className="flex flex-wrap items-center gap-3">
+                <a
+                  href="/brochure-caraibes.pdf"
+                  download="Brochure_Residences_Caraibes_MSF.pdf"
+                  className="inline-flex items-center gap-2.5 px-6 py-3 bg-[#d4af37] text-[#0a0f1e] rounded-xl font-bold hover:shadow-lg hover:shadow-[#d4af37]/30 transition-all text-sm"
+                >
+                  <Download className="w-4 h-4" />
+                  Télécharger la Brochure Officielle
+                </a>
+
+                {isCaraibes && (
+                  <Link
+                    to="/client/appointments"
+                    className="inline-flex items-center gap-2.5 px-6 py-3 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl font-bold transition-all text-sm"
+                  >
+                    <UserCheck className="w-4 h-4 text-[#d4af37]" />
+                    Mandater un proche pour visiter Kounda
+                  </Link>
+                )}
+              </div>
             </motion.div>
           </div>
         </div>
@@ -390,14 +468,103 @@ export default function ProjectDetail() {
                   <div className="w-12 h-12 bg-[#d4af37]/10 rounded-xl flex items-center justify-center mx-auto mb-3">
                     <Icon className="w-6 h-6 text-[#d4af37]" />
                   </div>
-                  <div className="text-3xl text-white mb-1">{stat.value}</div>
-                  <div className="text-sm text-gray-400">{stat.label}</div>
+                  <div className="text-2xl sm:text-3xl font-bold text-white mb-1">
+                    {stat.value}
+                  </div>
+                  <div className="text-xs sm:text-sm text-gray-400">
+                    {stat.label}
+                  </div>
                 </motion.div>
               );
             })}
           </div>
         </div>
       </section>
+
+      {/* ══════════════════ MODULE TÉLÉMÉTRIQUE & SUIVI CHANTIER KOUNDA (MANQUE N°5) ══════════════════ */}
+      {isCaraibes && (
+        <section className="py-16 bg-[#0d1428] border-b border-white/10">
+          <div className="container mx-auto px-6 max-w-6xl">
+            <div className="flex flex-col md:flex-row md:items-end justify-between mb-10 gap-4">
+              <div>
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold mb-3">
+                  <Radio className="w-3.5 h-3.5 animate-pulse" />
+                  Suivi Télémétrique & Bornage Terrain • Kounda
+                </div>
+                <h2 className="text-2xl sm:text-4xl font-bold text-white">
+                  État d'Avancement Réel <span className="text-[#d4af37]">& Garanties Foncières</span>
+                </h2>
+              </div>
+              <Link
+                to="/client/documents"
+                className="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-[#d4af37] hover:underline"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                Consulter le Dossier Juridique & Titre Foncier Mère →
+              </Link>
+            </div>
+
+            {/* Jauges de progression technique */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-12">
+              {KOUNDA_TELEMETRY.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="text-sm font-bold text-white leading-snug">
+                      {item.label}
+                    </span>
+                    <span className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-[#d4af37]/20 text-[#f4e3b2] shrink-0">
+                      {item.percent}% • {item.status}
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 bg-white/10 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#d4af37] to-emerald-400 rounded-full transition-all duration-700"
+                      style={{ width: `${item.percent}%` }}
+                    />
+                  </div>
+                  <p className="text-xs text-gray-400">{item.detail}</p>
+                </div>
+              ))}
+            </div>
+
+            {/* Journal de bord terrain & drone */}
+            <div className="bg-white/5 border border-[#d4af37]/25 rounded-2xl p-6 sm:p-8">
+              <div className="flex items-center gap-2 text-[#d4af37] font-bold text-sm uppercase tracking-wider mb-6">
+                <Compass className="w-5 h-5" />
+                Journal d'Exécution Terrain & Rapports Géomètre
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                {KOUNDA_FIELD_LOGS.map((log, index) => (
+                  <div
+                    key={index}
+                    className="bg-[#0a0f1e]/80 border border-white/10 rounded-xl p-5 flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <span className="text-xs text-gray-400 font-semibold">
+                          {log.date}
+                        </span>
+                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#d4af37]/20 text-[#d4af37]">
+                          {log.badge}
+                        </span>
+                      </div>
+                      <h3 className="text-white font-bold text-sm sm:text-base mb-2">
+                        {log.title}
+                      </h3>
+                      <p className="text-xs text-gray-400 leading-relaxed">
+                        {log.description}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Description */}
       <section className="py-20">
@@ -408,7 +575,9 @@ export default function ProjectDetail() {
             viewport={{ once: true }}
             className="space-y-6"
           >
-            <h2 className="text-3xl text-white mb-6">À Propos du Projet</h2>
+            <h2 className="text-3xl font-bold text-white mb-6">
+              Présentation & Vision Stratégique
+            </h2>
             <p className="text-lg text-gray-300 leading-relaxed">
               {project.description}
             </p>
@@ -417,7 +586,7 @@ export default function ProjectDetail() {
             </p>
 
             <div className="bg-white/5 border-l-4 border-[#d4af37] p-6 rounded-r-xl my-8">
-              <p className="text-lg text-gray-300 italic leading-relaxed">
+              <p className="text-lg text-gray-200 italic leading-relaxed">
                 "{project.quote}"
               </p>
             </div>
@@ -432,12 +601,12 @@ export default function ProjectDetail() {
             initial={{ opacity: 0, y: 20 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true }}
-            className="text-3xl text-white mb-12 text-center"
+            className="text-3xl font-bold text-white mb-12 text-center"
           >
-            Caractéristiques Principales
+            Piliers & Garanties du Programme
           </motion.h2>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 max-w-6xl mx-auto">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 max-w-6xl mx-auto">
             {project.features.map((feature, index) => {
               const Icon = feature.icon;
               return (
@@ -447,13 +616,15 @@ export default function ProjectDetail() {
                   whileInView={{ opacity: 1, y: 0 }}
                   viewport={{ once: true }}
                   transition={{ delay: index * 0.1 }}
-                  className="bg-white/5 rounded-2xl border border-white/10 p-6 hover:shadow-xl hover:shadow-[#d4af37]/10 transition-all"
+                  className="bg-white/5 rounded-2xl border border-white/10 p-6 hover:border-[#d4af37]/40 transition-all"
                 >
-                  <div className="w-14 h-14 bg-[#d4af37]/10 rounded-xl flex items-center justify-center mb-4">
-                    <Icon className="w-7 h-7 text-[#d4af37]" />
+                  <div className="w-12 h-12 bg-[#d4af37]/10 rounded-xl flex items-center justify-center mb-4">
+                    <Icon className="w-6 h-6 text-[#d4af37]" />
                   </div>
-                  <h3 className="text-xl text-white mb-3">{feature.title}</h3>
-                  <p className="text-gray-400 leading-relaxed">
+                  <h3 className="text-lg font-bold text-white mb-2">
+                    {feature.title}
+                  </h3>
+                  <p className="text-sm text-gray-400 leading-relaxed">
                     {feature.description}
                   </p>
                 </motion.div>
@@ -471,7 +642,7 @@ export default function ProjectDetail() {
               initial={{ opacity: 0, y: 20 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
-              className="text-3xl text-white mb-12 text-center"
+              className="text-3xl font-bold text-white mb-12 text-center"
             >
               Commodités & Services
             </motion.h2>
@@ -507,9 +678,9 @@ export default function ProjectDetail() {
             initial={{ opacity: 0, y: 20 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true }}
-            className="text-3xl text-white mb-12 text-center"
+            className="text-3xl font-bold text-white mb-12 text-center"
           >
-            Chronologie du Projet
+            Phasage & Feuille de Route Opérationnelle
           </motion.h2>
 
           <div className="max-w-3xl mx-auto">
@@ -531,8 +702,10 @@ export default function ProjectDetail() {
                   )}
                 </div>
                 <div className="pb-8">
-                  <div className="text-lg text-[#d4af37] mb-2">{item.year}</div>
-                  <div className="text-gray-400">{item.event}</div>
+                  <div className="text-lg font-bold text-[#d4af37] mb-1">
+                    {item.year}
+                  </div>
+                  <div className="text-gray-300">{item.event}</div>
                 </div>
               </motion.div>
             ))}
@@ -548,30 +721,35 @@ export default function ProjectDetail() {
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true }}
           >
-            <h2 className="text-3xl md:text-4xl text-white mb-6">
-              Intéressé par ce projet ?
+            <h2 className="text-3xl md:text-4xl font-bold text-white mb-4">
+              Réservez votre lot titré ou planifiez une inspection terrain
             </h2>
-            <p className="text-xl text-gray-300 mb-8 max-w-2xl mx-auto">
-              Contactez-nous pour plus d'informations ou pour planifier une
-              visite
+            <p className="text-lg text-gray-300 mb-8 max-w-2xl mx-auto">
+              Sélectionnez une parcelle dès 7 500 000 FCFA, simulez votre rentabilité locative ou mandatez un proche à Pointe-Noire pour visiter le site.
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
               <Link
-                to="/contact"
-                className="inline-flex items-center justify-center gap-2 px-8 py-4 bg-[#d4af37] text-[#0a0f1e] rounded-xl hover:bg-[#f4e3b2] transition-all text-lg font-bold"
+                to="/properties"
+                className="px-8 py-4 bg-gradient-to-r from-[#d4af37] to-[#f4e3b2] text-[#0a0f1e] rounded-xl font-bold hover:shadow-2xl hover:shadow-[#d4af37]/40 transition-all"
               >
-                <span>Contactez-Nous</span>
-                <ArrowLeft className="w-5 h-5 rotate-180" />
+                Voir les Terrains & Villas Disponibles
               </Link>
 
-              {/* LE SECOND BOUTON DE BROCHURE (Dans la zone d'action finale) */}
+              <Link
+                to="/client/appointments"
+                className="px-8 py-4 bg-white/10 backdrop-blur-md text-white border border-white/20 rounded-xl font-bold hover:bg-white/20 transition-all flex items-center gap-2"
+              >
+                <UserCheck className="w-5 h-5 text-[#d4af37]" />
+                Déléguer la visite à un proche
+              </Link>
+
               <a
                 href="/brochure-caraibes.pdf"
                 download="Brochure_Residences_Caraibes_MSF.pdf"
-                className="inline-flex items-center justify-center gap-2 px-8 py-4 bg-transparent border-2 border-[#d4af37] text-[#d4af37] rounded-xl hover:bg-[#d4af37]/10 transition-all text-lg font-bold"
+                className="px-8 py-4 bg-transparent text-[#d4af37] border border-[#d4af37]/40 rounded-xl font-semibold hover:bg-[#d4af37]/10 transition-all flex items-center gap-2"
               >
                 <Download className="w-5 h-5" />
-                Brochure PDF
+                Télécharger le PDF
               </a>
             </div>
           </motion.div>
