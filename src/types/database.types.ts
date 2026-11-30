@@ -15,6 +15,8 @@ export type DevisPriority = "haute" | "moyenne" | "basse";
 export type DevisRequestType = "achat" | "location" | "information";
 export type DevisFinancing = "oui" | "non" | "peut-etre";
 
+export type KycStatusType = "not_started" | "pending" | "approved" | "rejected";
+
 export interface DevisRequest {
   id: string;
   created_at?: string;
@@ -160,6 +162,12 @@ export interface Profile {
   phone?: string | null;
   city?: string | null;
   created_at: string;
+  kyc_status?: KycStatusType;
+  phone_verified?: boolean;
+  sumsub_applicant_id?: string | null;
+  sumsub_review_answer?: string | null;
+  kyc_verified_at?: string | null;
+  kyc_rejection_reason?: string | null;
 }
 
 export interface Conversation {
@@ -192,8 +200,6 @@ export interface EncryptedMessage {
   decrypted_content?: string;
   is_verified?: boolean;
 }
-
-// ─── Tables Cryptographiques E2EE ───────────────────────────────────────────
 
 export interface UserPublicKey {
   id?: string;

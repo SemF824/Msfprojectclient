@@ -1,0 +1,144 @@
+// src/hooks/useKycVerification.ts
+import { useState, useCallback, useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { supabase, useSupabaseAuth } from "./useSupabaseAuth";
+import type { KycStatusType } from "../types/database.types";
+
+export interface KycCheckResult {
+  isReadyForPayment: boolean;
+  kycStatus: KycStatusType;
+  phoneVerified: boolean;
+  verifiedAt?: string | null;
+  rejectionReason?: string | null;
+  isLoading: boolean;
+  refetchStatus: () => Promise<void>;
+  generateAccessToken: () => Promise<string>;
+}
+
+export function useKycVerification(targetUserId?: string): KycCheckResult {
+  const { user } = useSupabaseAuth();
+  const queryClient = useQueryClient();
+  const [isGeneratingToken, setIsGeneratingToken] = useState(false);
+
+  const effectiveUserId = targetUserId || user?.id;
+
+  const { data: profileKyc, isLoading, refetch } = useQuery({
+    queryKey: ["user_kyc_status", effectiveUserId],
+    queryFn: async () => {
+      if (!effectiveUserId || !supabase) {
+        return {
+          kyc_status: "not_started" as KycStatusType,
+          phone_verified: false,
+          kyc_verified_at: null,
+          kyc_rejection_reason: null,
+        };
+      }
+
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("kyc_status, phone_verified, kyc_verified_at, kyc_rejection_reason")
+        .eq("id", effectiveUserId)
+        .maybeSingle();
+
+      if (error) {
+        console.error("Erreur lecture statut KYC:", error);
+        return {
+          kyc_status: "not_started" as KycStatusType,
+          phone_verified: false,
+          kyc_verified_at: null,
+          kyc_rejection_reason: null,
+        };
+      }
+
+      return {
+        kyc_status: (data?.kyc_status || "not_started") as KycStatusType,
+        phone_verified: Boolean(data?.phone_verified),
+        kyc_verified_at: data?.kyc_verified_at || null,
+        kyc_rejection_reason: data?.kyc_rejection_reason || null,
+      };
+    },
+    enabled: Boolean(effectiveUserId),
+    staleTime: 1000 * 15,
+  });
+
+  // Synchronisation Realtime dès que le webhook Sumsub met à jour la ligne dans `profiles`
+  useEffect(() => {
+    if (!supabase || !effectiveUserId) return;
+    const client = supabase;
+
+    const channel = client
+      .channel(`kyc-profile-watch-${effectiveUserId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "profiles",
+          filter: `id=eq.${effectiveUserId}`,
+        },
+        () => {
+          refetch();
+          queryClient.invalidateQueries({ queryKey: ["user_kyc_status", effectiveUserId] });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      client.removeChannel(channel);
+    };
+  }, [effectiveUserId, refetch, queryClient]);
+
+  const generateAccessToken = useCallback(async (): Promise<string> => {
+    if (!supabase || !user) {
+      throw new Error("Utilisateur non authentifié.");
+    }
+
+    setIsGeneratingToken(true);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+
+      if (!token) {
+        throw new Error("Session invalide ou expirée.");
+      }
+
+      const { data, error } = await supabase.functions.invoke("generate-sumsub-token", {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (error) {
+        throw new Error(error.message || "Impossible de générer le jeton Sumsub.");
+      }
+
+      if (!data?.token) {
+        throw new Error("Jeton de vérification manquant dans la réponse.");
+      }
+
+      return data.token as string;
+    } finally {
+      setIsGeneratingToken(false);
+    }
+  }, [user]);
+
+  const refetchStatus = useCallback(async () => {
+    await refetch();
+    await queryClient.invalidateQueries({ queryKey: ["user_kyc_status", effectiveUserId] });
+  }, [refetch, queryClient, effectiveUserId]);
+
+  const kycStatus = profileKyc?.kyc_status ?? "not_started";
+  const phoneVerified = profileKyc?.phone_verified ?? false;
+  const isReadyForPayment = kycStatus === "approved" && phoneVerified === true;
+
+  return {
+    isReadyForPayment,
+    kycStatus,
+    phoneVerified,
+    verifiedAt: profileKyc?.kyc_verified_at,
+    rejectionReason: profileKyc?.kyc_rejection_reason,
+    isLoading: isLoading || isGeneratingToken,
+    refetchStatus,
+    generateAccessToken,
+  };
+}

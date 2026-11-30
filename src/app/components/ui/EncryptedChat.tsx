@@ -1,16 +1,23 @@
+// src/app/components/ui/EncryptedChat.tsx
 import { useState, useEffect, useRef, useCallback } from "react";
 import { supabase } from "../../../hooks/useSupabaseAuth";
 import { Conversation, EncryptedMessage } from "../../../types/database.types";
 import { encryptChatMessage, decryptChatMessage } from "../../../utils/crypto/messageCrypto";
 import { RecipientKeyData } from "../../../utils/crypto/documentCrypto";
+import { useKycVerification } from "../../../hooks/useKycVerification";
+import { KycVerificationModal } from "../KycVerificationModal";
 import {
   Send,
   ShieldCheck,
+  ShieldAlert,
+  Clock,
   CheckCheck,
   Check,
   User,
   RefreshCw,
   Lock,
+  ArrowRight,
+  BadgeCheck,
 } from "lucide-react";
 
 interface EncryptedChatProps {
@@ -35,8 +42,18 @@ export default function EncryptedChat({
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isKycModalOpen, setIsKycModalOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const isStaff = currentUserRole !== "client";
+
+  // On vérifie toujours le statut KYC du client rattaché à cette conversation
+  const {
+    isReadyForPayment: isClientCertified,
+    kycStatus: clientKycStatus,
+    rejectionReason: clientRejectionReason,
+    isLoading: isKycLoading,
+    refetchStatus: refetchClientKyc,
+  } = useKycVerification(conversation.client_id);
 
   const scrollToBottom = useCallback((smooth = true) => {
     messagesEndRef.current?.scrollIntoView({
@@ -374,13 +391,21 @@ export default function EncryptedChat({
             <User className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <h3 className="font-bold text-sm sm:text-base text-gray-900 leading-tight">
                 {partnerName}
               </h3>
               <span title="Chiffrement E2EE & Signature ECC actifs" className="inline-flex items-center">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
               </span>
+
+              {/* Badge Certifié dans l'en-tête */}
+              {!isKycLoading && isClientCertified && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-bold">
+                  <BadgeCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  Identité & Tél. Certifiés
+                </span>
+              )}
             </div>
             <p className="text-xs text-gray-500 font-medium truncate max-w-[200px] sm:max-w-xs">
               {conversation.subject}
@@ -399,6 +424,77 @@ export default function EncryptedChat({
           )}
         </div>
       </div>
+
+      {/* BANNIÈRE KYC & CERTIFICATION PRÉ-RÉSERVATION */}
+      {!isKycLoading && (
+        <>
+          {isClientCertified ? (
+            <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-2 text-emerald-900 text-xs">
+              <div className="flex items-center gap-2 font-medium">
+                <BadgeCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>
+                  {isStaff
+                    ? "Client certifié conforme (Identité & Téléphone validés). Vous pouvez procéder à la réservation et transmettre le RIB MSF."
+                    : "Identité et numéro de téléphone certifiés. Vous êtes habilité à recevoir les coordonnées de réservation MSF."}
+                </span>
+              </div>
+              <span className="px-2 py-0.5 bg-emerald-600 text-white font-bold rounded-full text-[10px] uppercase tracking-wider shrink-0">
+                Badge Certifié
+              </span>
+            </div>
+          ) : isStaff ? (
+            <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2 text-amber-900 text-xs">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  <strong>Statut KYC Client ({clientKycStatus === "pending" ? "En cours d'examen" : "Non certifié"}) :</strong>{" "}
+                  Attendez l'apparition du badge vert avant d'envoyer les informations bancaires MSF ou de valider le premier versement.
+                </span>
+              </div>
+            </div>
+          ) : clientKycStatus === "pending" ? (
+            <div className="px-4 py-3 bg-blue-50 border-b border-blue-200 flex items-center justify-between gap-3 text-blue-900 text-xs">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-blue-600 shrink-0 animate-pulse" />
+                <span>
+                  <strong>Vérification en cours :</strong> Vos documents et votre numéro de téléphone sont en cours de certification. Votre badge apparaîtra automatiquement ici.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => refetchClientKyc()}
+                className="px-2.5 py-1 bg-blue-100 hover:bg-blue-200 text-blue-800 font-semibold rounded-lg transition-colors shrink-0"
+              >
+                Actualiser
+              </button>
+            </div>
+          ) : (
+            <div className="px-4 py-3 bg-amber-50/90 border-b border-amber-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-start sm:items-center gap-2.5 text-amber-950 text-xs">
+                <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+                <div>
+                  <p className="font-bold">
+                    Avant de réserver votre bien, merci de nous confirmer votre identité
+                  </p>
+                  <p className="text-[11px] text-amber-800 mt-0.5">
+                    {clientKycStatus === "rejected" && clientRejectionReason
+                      ? `Vérification refusée (${clientRejectionReason}). Cliquez sur le bouton pour soumettre à nouveau vos pièces.`
+                      : "Certification rapide de votre pièce d'identité et de votre numéro de téléphone requise avant tout échange de coordonnées bancaires avec le comptable."}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsKycModalOpen(true)}
+                className="whitespace-nowrap px-3.5 py-2 bg-[#0a0f1e] hover:bg-[#16203a] text-[#d4af37] text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-sm transition-all cursor-pointer self-end sm:self-auto shrink-0"
+              >
+                <span>Confirmer mon identité</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </>
+      )}
 
       {error && (
         <div className="p-2.5 bg-red-50 text-red-700 text-xs border-b border-red-100 text-center font-medium">
@@ -491,6 +587,18 @@ export default function EncryptedChat({
           )}
         </button>
       </form>
+
+      {/* Modale Sumsub WebSDK pour le client */}
+      {!isStaff && (
+        <KycVerificationModal
+          isOpen={isKycModalOpen}
+          onClose={() => setIsKycModalOpen(false)}
+          onVerificationComplete={() => {
+            setIsKycModalOpen(false);
+            refetchClientKyc();
+          }}
+        />
+      )}
     </div>
   );
 }
