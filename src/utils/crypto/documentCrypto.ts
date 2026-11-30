@@ -1,5 +1,6 @@
 // src/utils/crypto/documentCrypto.ts
 import { loadKey } from './keyStore';
+import { initializeUserKeys } from './e2ee';
 
 export interface RecipientKeyData {
   recipientId: string;
@@ -53,7 +54,8 @@ export function base64ToArrayBuffer(base64: string): ArrayBuffer {
  */
 export async function processDocumentForUpload(
   file: File | Blob,
-  recipients: RecipientKeyData[]
+  recipients: RecipientKeyData[],
+  userId?: string
 ): Promise<EncryptedDocumentResult> {
   try {
     const fileBuffer = await file.arrayBuffer();
@@ -72,7 +74,11 @@ export async function processDocumentForUpload(
     );
     const ciphertextBlob = new Blob([ciphertextBuffer], { type: 'application/octet-stream' });
 
-    const senderEcdsaKey = await loadKey('ecdsa');
+    let senderEcdsaKey = await loadKey('ecdsa', userId);
+    if (!senderEcdsaKey?.privateKey) {
+      await initializeUserKeys(userId);
+      senderEcdsaKey = await loadKey('ecdsa', userId);
+    }
     if (!senderEcdsaKey) {
       throw new Error("Clé de signature introuvable. L'utilisateur doit initialiser ses clés E2EE.");
     }
@@ -146,10 +152,15 @@ export async function decryptDocument(
   signatureBase64: string,
   senderEcdsaPubJwk: JsonWebKey,
   wrappedAesKeyBase64: string,
-  ephemeralPubKeyJwk: JsonWebKey
+  ephemeralPubKeyJwk: JsonWebKey,
+  userId?: string
 ): Promise<DecryptedDocumentResult> {
   try {
-    const localEcdhKey = await loadKey('ecdh');
+    let localEcdhKey = await loadKey('ecdh', userId);
+    if (!localEcdhKey?.privateKey) {
+      await initializeUserKeys(userId);
+      localEcdhKey = await loadKey('ecdh', userId);
+    }
     if (!localEcdhKey) {
       throw new Error("Clé de déchiffrement introuvable. Initialisez vos clés E2EE.");
     }

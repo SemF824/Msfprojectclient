@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "motion/react";
 import { useSearchParams, useNavigate } from "react-router";
@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
-import { supabase } from "../../../hooks/useSupabaseAuth";
+import { supabase, useSupabaseAuth } from "../../../hooks/useSupabaseAuth";
 import { Card, CardContent } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -57,6 +57,7 @@ const safeDecrypt = (text: string | null | undefined): string => {
 };
 
 export default function DemandesManagement() {
+  const { user, userRole } = useSupabaseAuth();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -72,26 +73,58 @@ export default function DemandesManagement() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
+  // Redirection forcée si un agent essaie d'accéder aux contacts
+  useEffect(() => {
+    if (userRole === "agent" && activeTab === "contacts") {
+      setActiveTab("devis");
+    }
+  }, [userRole, activeTab, setSearchParams]);
+
   // ───────────────────────────────────────────────────────────────────────────
-  // 1. REQUÊTE : Demandes de Devis (devis_requests)
+  // 1. REQUÊTE : Membres du Staff (pour assignation)
+  // ───────────────────────────────────────────────────────────────────────────
+  const { data: staffList = [] } = useQuery({
+    queryKey: ["admin_staff_list"],
+    queryFn: async () => {
+      if (!supabase) return [];
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, full_name, email, role")
+        .in("role", ["admin", "superadmin", "agent"]);
+      if (error) throw error;
+      return data || [];
+    },
+    staleTime: 1000 * 60 * 60, // 1 heure
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 2. REQUÊTE : Demandes de Devis (devis_requests)
   // ───────────────────────────────────────────────────────────────────────────
   const {
     data: devisList = [],
     isLoading: isLoadingDevis,
     refetch: refetchDevis,
   } = useQuery<DevisRequest[]>({
-    queryKey: ["admin_devis_requests"],
+    queryKey: ["admin_devis_requests", user?.id],
     queryFn: async () => {
       if (!supabase) return [];
-      const { data, error } = await supabase
+
+      let query = supabase
         .from("devis_requests")
         .select("*")
         .order("created_at", { ascending: false });
 
+      // Si c'est un agent, on filtre strictement pour ne voir que SES assignations
+      if (userRole === "agent" && user?.id) {
+        query = query.eq("assigned_to", user.id);
+      }
+
+      const { data, error } = await query;
       if (error) throw error;
       return data ? decryptDevisRequests(data) : [];
     },
     staleTime: 1000 * 60 * 2,
+    enabled: !!userRole && !!user,
   });
 
   const updateDevisStatusMutation = useMutation({
@@ -118,8 +151,25 @@ export default function DemandesManagement() {
     onError: () => toast.error("Échec de la mise à jour du devis."),
   });
 
+  const assignDevisMutation = useMutation({
+    mutationFn: async ({ id, assigned_to }: { id: string; assigned_to: string | null }) => {
+      if (!supabase) throw new Error("Supabase non disponible");
+      const { error } = await supabase
+        .from("devis_requests")
+        .update({ assigned_to, updated_at: new Date().toISOString() })
+        .eq("id", id);
+      if (error) throw error;
+      return { id, assigned_to };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin_devis_requests"] });
+      toast.success("Dossier assigné avec succès.");
+    },
+    onError: () => toast.error("Échec de l'assignation du dossier."),
+  });
+
   // ───────────────────────────────────────────────────────────────────────────
-  // 2. REQUÊTE : Messages de Contact (contact_requests)
+  // 3. REQUÊTE : Messages de Contact (contact_requests)
   // ───────────────────────────────────────────────────────────────────────────
   const {
     data: contacts = [],
@@ -129,6 +179,9 @@ export default function DemandesManagement() {
     queryKey: ["contact_requests"],
     queryFn: async () => {
       if (!supabase) return [];
+      // Mesure de sécurité : Un agent ne peut pas charger cette liste
+      if (userRole === "agent") return [];
+
       const { data, error } = await supabase
         .from("contact_requests")
         .select("*")
@@ -150,6 +203,7 @@ export default function DemandesManagement() {
       }));
     },
     staleTime: 1000 * 60 * 2,
+    enabled: userRole !== "agent" && !!userRole,
   });
 
   const updateContactStatusMutation = useMutation({
@@ -328,23 +382,25 @@ export default function DemandesManagement() {
           </span>
         </button>
 
-        <button
-          onClick={() => {
-            setActiveTab("contacts");
-            setFilterStatus("tous");
-          }}
-          className={`pb-3 text-sm font-semibold flex items-center gap-2 border-b-2 transition-all cursor-pointer ${
-            activeTab === "contacts"
-              ? "border-[#d4af37] text-[#0a0f1e]"
-              : "border-transparent text-gray-400 hover:text-gray-700"
-          }`}
-        >
-          <Mail className="w-4 h-4 text-[#d4af37]" />
-          Messages de Contact
-          <span className="ml-1 text-xs px-2 py-0.5 rounded-full bg-slate-100 text-gray-600 font-bold border border-gray-200">
-            {contacts.length}
-          </span>
-        </button>
+        {userRole !== "agent" && (
+          <button
+            onClick={() => {
+              setActiveTab("contacts");
+              setFilterStatus("tous");
+            }}
+            className={`pb-3 text-sm font-semibold flex items-center gap-2 border-b-2 transition-all cursor-pointer ${
+              activeTab === "contacts"
+                ? "border-[#d4af37] text-[#0a0f1e]"
+                : "border-transparent text-gray-400 hover:text-gray-700"
+            }`}
+          >
+            <Mail className="w-4 h-4 text-[#d4af37]" />
+            Messages de Contact
+            <span className="ml-1 text-xs px-2 py-0.5 rounded-full bg-slate-100 text-gray-600 font-bold border border-gray-200">
+              {contacts.length}
+            </span>
+          </button>
+        )}
       </div>
 
       {/* ── Barre de recherche et filtres ── */}
@@ -398,6 +454,7 @@ export default function DemandesManagement() {
               const badgeInfo = getStatusBadge(devis.status || "nouveau");
               const clientFullName = `${devis.client_first_name || ""} ${devis.client_last_name || ""}`.trim() || "Client non renseigné";
               const cleanPhone = devis.client_phone ? getCleanPhoneForWhatsApp(devis.client_phone) : "";
+              const isAssignedToMe = devis.assigned_to === user?.id;
 
               return (
                 <Card
@@ -422,6 +479,11 @@ export default function DemandesManagement() {
                             {devis.priority === "haute" && (
                               <Badge className="bg-red-50 text-red-700 border-red-200 text-[10px]">
                                 Priorité Haute
+                              </Badge>
+                            )}
+                            {devis.assigned_to && (
+                              <Badge className={`${isAssignedToMe ? "bg-indigo-50 text-indigo-700 border-indigo-200" : "bg-gray-100 text-gray-700 border-gray-200"} text-[10px]`}>
+                                Assigné
                               </Badge>
                             )}
                           </div>
@@ -467,44 +529,69 @@ export default function DemandesManagement() {
                       </div>
 
                       {/* Actions rapides */}
-                      <div className="flex items-center gap-2 shrink-0 self-end lg:self-center pt-2 lg:pt-0">
-                        {cleanPhone && (
-                          <a
-                            href={`https://wa.me/${cleanPhone}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="p-2 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition-colors"
-                            title="Ouvrir WhatsApp"
+                      <div className="flex flex-col sm:flex-row items-center gap-2 shrink-0 self-end lg:self-center pt-3 lg:pt-0 mt-2 sm:mt-0 w-full sm:w-auto border-t lg:border-t-0 border-gray-100">
+                        <div className="flex items-center gap-2 w-full sm:w-auto">
+                          {cleanPhone && (
+                            <a
+                              href={`https://wa.me/${cleanPhone}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="p-2 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition-colors"
+                              title="Ouvrir WhatsApp"
+                            >
+                              <MessageCircle className="w-4 h-4" />
+                            </a>
+                          )}
+
+                          <select
+                            value={devis.status || "nouveau"}
+                            onChange={(e) =>
+                              updateDevisStatusMutation.mutate({
+                                id: devis.id,
+                                newStatus: e.target.value as DevisRequest["status"],
+                              })
+                            }
+                            className="text-xs bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 text-gray-700 font-medium focus:outline-none focus:border-[#d4af37] cursor-pointer"
                           >
-                            <MessageCircle className="w-4 h-4" />
-                          </a>
-                        )}
-
-                        <select
-                          value={devis.status || "nouveau"}
-                          onChange={(e) =>
-                            updateDevisStatusMutation.mutate({
-                              id: devis.id,
-                              newStatus: e.target.value as DevisRequest["status"],
-                            })
-                          }
-                          className="text-xs bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 text-gray-700 font-medium focus:outline-none focus:border-[#d4af37] cursor-pointer"
-                        >
-                          <option value="nouveau">Nouveau</option>
-                          <option value="en_cours">En cours</option>
-                          <option value="documents">Vérif. Docs</option>
-                          <option value="approuve">Approuvé</option>
-                          <option value="rejete">Rejeté</option>
-                        </select>
-
-                        <Button
-                          onClick={() => navigate(`/admin/demandes/${devis.id}`)}
-                          size="sm"
-                          className="gap-1.5 bg-[#0a0f1e] text-white hover:bg-[#1a233a] cursor-pointer font-medium text-xs px-3"
-                        >
-                          <Eye className="w-3.5 h-3.5 text-[#d4af37]" />
-                          Détails & Devis
-                        </Button>
+                            <option value="nouveau">Nouveau</option>
+                            <option value="en_cours">En cours</option>
+                            <option value="documents">Vérif. Docs</option>
+                            <option value="approuve">Approuvé</option>
+                            <option value="rejete">Rejeté</option>
+                          </select>
+                        </div>
+                        
+                        <div className="flex items-center gap-2 w-full sm:w-auto">
+                          {userRole !== "agent" && (
+                            <select
+                              value={devis.assigned_to || ""}
+                              onChange={(e) => 
+                                assignDevisMutation.mutate({
+                                  id: devis.id,
+                                  assigned_to: e.target.value || null,
+                                })
+                              }
+                              className="text-xs bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5 text-indigo-700 font-medium focus:outline-none focus:border-indigo-400 cursor-pointer max-w-[140px] truncate"
+                              title="Assigner à un agent ou admin"
+                            >
+                              <option value="">Non assigné</option>
+                              {staffList.map((staff) => (
+                                <option key={staff.id} value={staff.id}>
+                                  {staff.full_name || staff.email} {staff.role === 'agent' ? '(Agent)' : ''}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          
+                          <Button
+                            onClick={() => navigate(`/admin/demandes/${devis.id}`)}
+                            size="sm"
+                            className="gap-1.5 bg-[#0a0f1e] text-white hover:bg-[#1a233a] cursor-pointer font-medium text-xs px-3 w-full sm:w-auto"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-[#d4af37]" />
+                            Détails & Devis
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   </CardContent>
@@ -516,7 +603,7 @@ export default function DemandesManagement() {
       )}
 
       {/* ── CONTENU DE L'ONGLET : MESSAGES DE CONTACT ── */}
-      {activeTab === "contacts" && (
+      {activeTab === "contacts" && userRole !== "agent" && (
         <div className="space-y-4">
           {isLoadingContacts ? (
             <div className="p-12 text-center text-gray-500 bg-white rounded-xl border border-gray-200 shadow-sm flex flex-col items-center justify-center gap-3">

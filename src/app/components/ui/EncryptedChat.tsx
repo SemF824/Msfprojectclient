@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { supabase } from "../../../hooks/useSupabaseAuth";
 import { Conversation, EncryptedMessage } from "../../../types/database.types";
 import { encryptChatMessage, decryptChatMessage } from "../../../utils/crypto/messageCrypto";
+import { ensureUserE2EEKeysReady } from "../../../utils/crypto/e2ee";
 import { RecipientKeyData } from "../../../utils/crypto/documentCrypto";
 import { useKycVerification } from "../../../hooks/useKycVerification";
 import { KycVerificationModal } from "../KycVerificationModal";
@@ -83,24 +84,17 @@ export default function EncryptedChat({
     const accessKey = accessKeyMap[msg.id];
     const senderPubKey = publicKeysMap[msg.sender_id];
 
-    if (!msg.iv || !msg.signature || !accessKey || !senderPubKey) {
-      const { text } = await decryptChatMessage(msg.content_encrypted);
-      return {
-        ...msg,
-        decrypted_content: text,
-        is_verified: false,
-      };
-    }
-
     try {
-      const senderEcdsaPub = senderPubKey.ecdsa_pub_key || senderPubKey.ecdsa_pub;
+      const senderEcdsaPub =
+        senderPubKey?.ecdsa_pub_key || senderPubKey?.ecdsa_pub || null;
       const { text, isValidSignature } = await decryptChatMessage(
         msg.content_encrypted,
         msg.iv,
         msg.signature,
         senderEcdsaPub,
-        accessKey.encrypted_aes_key,
-        accessKey.ephemeral_pub
+        accessKey?.encrypted_aes_key || null,
+        accessKey?.ephemeral_pub || accessKey?.ephemeral_pub_key || null,
+        currentUserId
       );
       return {
         ...msg,
@@ -121,6 +115,10 @@ export default function EncryptedChat({
     setLoading(true);
     setError(null);
     try {
+      if (currentUserId) {
+        await ensureUserE2EEKeysReady(supabase, currentUserId);
+      }
+
       // 1. Récupération des messages
       const { data: rawMessages, error: fetchErr } = await supabase
         .from("messages")
@@ -283,9 +281,17 @@ export default function EncryptedChat({
     setError(null);
 
     try {
-      // 1. Détermination des destinataires (Client + Admins / Superadmins)
+      // 0. S'assurer que les clés E2EE de l'expéditeur sont initialisées et synchronisées
+      const localKeys = await ensureUserE2EEKeysReady(supabase, currentUserId);
+
+      // 1. Détermination des destinataires :
+      // - Le client et l'expéditeur
+      // - Les Admins et SuperAdmins
+      // - L'Agent UNIQUEMENT si la conversation lui a été transférée (conversation.agent_id)
       const recipientIds = new Set<string>([currentUserId, conversation.client_id]);
-      if (conversation.agent_id) recipientIds.add(conversation.agent_id);
+      if (conversation.agent_id) {
+        recipientIds.add(conversation.agent_id);
+      }
 
       const { data: adminRoles } = await supabase
         .from("user_roles")
@@ -294,22 +300,34 @@ export default function EncryptedChat({
 
       (adminRoles || []).forEach((r) => recipientIds.add(r.user_id));
 
-      const { data: keysData, error: keysErr } = await supabase
+      const { data: keysData } = await supabase
         .from("user_public_keys")
         .select("user_id, ecdh_pub_key")
         .in("user_id", Array.from(recipientIds));
 
-      if (keysErr || !keysData || keysData.length === 0) {
-        throw new Error("Clés publiques des participants introuvables.");
+      const recipients: RecipientKeyData[] = (keysData || [])
+        .map((k: any) => ({
+          recipientId: k.user_id,
+          ecdhPubJwk: k.ecdh_pub_key || k.ecdh_pub,
+        }))
+        .filter((r) => Boolean(r.recipientId && r.ecdhPubJwk));
+
+      if (
+        localKeys?.ecdhPubJwk &&
+        !recipients.some((r) => r.recipientId === currentUserId)
+      ) {
+        recipients.push({
+          recipientId: currentUserId,
+          ecdhPubJwk: localKeys.ecdhPubJwk,
+        });
       }
 
-      const recipients: RecipientKeyData[] = keysData.map((k: any) => ({
-        recipientId: k.user_id,
-        ecdhPubJwk: k.ecdh_pub_key || k.ecdh_pub,
-      }));
-
       // 2. Chiffrement E2EE & Signature ECDSA
-      const encrypted = await encryptChatMessage(cleanText, recipients);
+      const encrypted = await encryptChatMessage(
+        cleanText,
+        recipients,
+        currentUserId
+      );
 
       // 3. Insertion du message
       const { data: insertedMsg, error: insertErr } = await supabase
@@ -329,18 +347,25 @@ export default function EncryptedChat({
       if (insertErr) throw insertErr;
 
       // 4. Insertion des clés d'accès par destinataire
-      const accessKeyRows = encrypted.accessKeys.map((ak) => ({
-        message_id: insertedMsg.id,
-        recipient_id: ak.recipientId,
-        encrypted_aes_key: ak.encryptedAesKey,
-        ephemeral_pub: ak.ephemeralPubKey,
-      }));
+      if (encrypted.accessKeys.length > 0) {
+        const accessKeyRows = encrypted.accessKeys.map((ak) => ({
+          message_id: insertedMsg.id,
+          recipient_id: ak.recipientId,
+          encrypted_aes_key: ak.encryptedAesKey,
+          ephemeral_pub: ak.ephemeralPubKey,
+        }));
 
-      const { error: accessKeysInsertErr } = await supabase
-        .from("message_access_keys")
-        .insert(accessKeyRows);
+        const { error: accessKeysInsertErr } = await supabase
+          .from("message_access_keys")
+          .insert(accessKeyRows);
 
-      if (accessKeysInsertErr) throw accessKeysInsertErr;
+        if (accessKeysInsertErr) {
+          console.warn(
+            "[EncryptedChat] Avertissement insertion message_access_keys :",
+            accessKeysInsertErr.message
+          );
+        }
+      }
 
       await supabase
         .from("conversations")

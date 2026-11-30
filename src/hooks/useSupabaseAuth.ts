@@ -9,7 +9,7 @@ import {
 } from "@supabase/supabase-js";
 import * as Sentry from "@sentry/react";
 import { secureCookieStorage } from "../utils/cookieStorage";
-import { initializeUserKeys } from "../utils/crypto/e2ee";
+import { ensureUserE2EEKeysReady } from "../utils/crypto/e2ee";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as
@@ -51,7 +51,7 @@ if (!isConfigured) {
   );
 }
 
-export type AppUserRole = "admin" | "superadmin" | "client" | null;
+export type AppUserRole = "admin" | "superadmin" | "agent" | "client" | null;
 
 // Temps d'inactivité avant déconnexion automatique (2 heures)
 const INACTIVITY_TIMEOUT = 2 * 60 * 60 * 1000;
@@ -93,31 +93,7 @@ if (typeof window !== "undefined") {
 
 // Synchronise ou génère les clés cryptographiques E2EE (IndexedDB + Supabase public keys)
 const ensureUserE2EEKeys = async (userId: string) => {
-  if (!supabase) return;
-  try {
-    const keys = await initializeUserKeys(userId);
-    if (!keys) return;
-
-    const { error } = await supabase
-      .from("user_public_keys")
-      .upsert(
-        {
-          user_id: userId,
-          ecdh_pub_key: keys.ecdhPubJwk,
-          ecdsa_pub_key: keys.ecdsaPubJwk,
-        },
-        { onConflict: "user_id" },
-      );
-
-    if (error) {
-      console.warn(
-        "[useSupabaseAuth] Erreur lors de l'enregistrement des clés publiques E2EE :",
-        error,
-      );
-    }
-  } catch (err) {
-    console.warn("[useSupabaseAuth] Exception lors de l'initialisation E2EE :", err);
-  }
+  await ensureUserE2EEKeysReady(supabase, userId);
 };
 
 interface UseSupabaseAuthReturn {
@@ -182,6 +158,7 @@ export function useSupabaseAuth(): UseSupabaseAuthReturn {
             if (
               dbRole === "admin" ||
               dbRole === "superadmin" ||
+              dbRole === "agent" ||
               dbRole === "client"
             ) {
               return dbRole;
@@ -200,6 +177,7 @@ export function useSupabaseAuth(): UseSupabaseAuthReturn {
       if (
         metadataRole === "admin" ||
         metadataRole === "superadmin" ||
+        metadataRole === "agent" ||
         metadataRole === "client"
       ) {
         return metadataRole;
@@ -302,7 +280,10 @@ export function useSupabaseAuth(): UseSupabaseAuthReturn {
     };
   }, [resolveRole]);
 
-  const isAdmin = userRole === "admin" || userRole === "superadmin";
+  const isAdmin =
+    userRole === "admin" ||
+    userRole === "superadmin" ||
+    userRole === "agent";
 
   const signOut = handleSignOut;
 
@@ -400,7 +381,7 @@ export function useSupabaseAuth(): UseSupabaseAuthReturn {
   const verifyAdminRole = async (): Promise<boolean> => {
     if (!supabase || !user) return false;
     const role = await resolveRole(user);
-    return role === "admin" || role === "superadmin";
+    return role === "admin" || role === "superadmin" || role === "agent";
   };
 
   const getUserRole = async (

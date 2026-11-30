@@ -49,12 +49,15 @@ export default function ProtectedAdminRoute({
     return <Navigate to="/admin/login" state={{ from: location }} replace />;
   }
 
-  // Phase 4 : Utilisateur connecté mais sans privilèges admin
+  // Phase 4 : Utilisateur connecté mais sans privilèges staff (admin, superadmin ou agent)
   const isAuthorized =
-    isAdmin || userRole === "admin" || userRole === "superadmin";
+    isAdmin ||
+    userRole === "admin" ||
+    userRole === "superadmin" ||
+    userRole === "agent";
   if (!isAuthorized) {
     console.warn(
-      "Accès Admin refusé pour un compte non-administrateur. Redirection vers l'espace client...",
+      "Accès Admin refusé pour un compte non habilité. Redirection vers l'espace client...",
     );
     return <Navigate to="/client/dashboard" replace />;
   }

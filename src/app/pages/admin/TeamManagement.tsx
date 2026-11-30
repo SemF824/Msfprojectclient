@@ -142,23 +142,26 @@ export default function TeamManagement() {
         return;
       }
 
-      // Mutation des droits
-      const { error: insertError } = await supabase
+      // Mutation des droits (création ou mise à jour du rôle)
+      const { error: upsertError } = await supabase
         .from("user_roles")
-        .insert({ user_id: profile.id, role: newAdminRole });
+        .upsert({ user_id: profile.id, role: newAdminRole }, { onConflict: "user_id" });
 
-      if (insertError) throw insertError;
+      if (upsertError) throw upsertError;
 
       toast.success("Habilitation accordée avec succès.");
       setNewAdminEmail("");
       
       // Mise à jour de l'état local sans recharger la page brutalement
-      setTeam(prev => [...prev, { 
-        user_id: profile.id, 
-        role: newAdminRole, 
-        email: profile.email || "Email masqué", 
-        full_name: profile.full_name || "Utilisateur" 
-      }]);
+      setTeam(prev => {
+        const filtered = prev.filter(t => t.user_id !== profile.id);
+        return [...filtered, { 
+          user_id: profile.id, 
+          role: newAdminRole, 
+          email: profile.email || "Email masqué", 
+          full_name: profile.full_name || "Utilisateur" 
+        }];
+      });
 
     } catch (error: any) {
       console.error(error);
@@ -245,7 +248,11 @@ export default function TeamManagement() {
                   </div>
                   <div className="flex items-center gap-4">
                     <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase border ${
-                      member.role === 'superadmin' ? 'bg-purple-100 text-purple-700 border-purple-200' : 'bg-[#d4af37]/20 text-[#0a0f1e] border-[#d4af37]/40'
+                      member.role === 'superadmin'
+                        ? 'bg-purple-100 text-purple-700 border-purple-200'
+                        : member.role === 'agent'
+                          ? 'bg-blue-100 text-blue-700 border-blue-200'
+                          : 'bg-[#d4af37]/20 text-[#0a0f1e] border-[#d4af37]/40'
                     }`}>
                       {member.role}
                     </span>
@@ -299,8 +306,9 @@ export default function TeamManagement() {
                   onChange={(e) => setNewAdminRole(e.target.value)}
                   className="w-full bg-white/10 border border-white/20 rounded-xl py-3 px-4 text-sm text-white focus:border-[#d4af37] focus:outline-none appearance-none"
                 >
-                  <option value="admin" className="text-gray-900">Admin (Gestion standard)</option>
-                  <option value="superadmin" className="text-gray-900">Super Admin (Accès total)</option>
+                  <option value="agent" className="text-gray-900">Agent (Finalisation des commandes transférées)</option>
+                  <option value="admin" className="text-gray-900">Admin (Réception clients & Transfert aux agents)</option>
+                  <option value="superadmin" className="text-gray-900">Super Admin (Accès total & Direction)</option>
                 </select>
               </div>
 

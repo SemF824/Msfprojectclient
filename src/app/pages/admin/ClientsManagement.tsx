@@ -12,7 +12,7 @@ import {
   Calendar,
   ChevronRight,
 } from "lucide-react";
-import { supabase } from "../../../hooks/useSupabaseAuth";
+import { supabase, useSupabaseAuth } from "../../../hooks/useSupabaseAuth";
 import { toast } from "sonner";
 import { decryptDevisRequests } from "../../../utils/devisEncryption";
 
@@ -61,6 +61,8 @@ const fmtDate = (d: string | null | undefined) =>
 
 // ─────────────────────────────────────────────────────────────────────────────
 export default function ClientsManagement() {
+  const { user, userRole } = useSupabaseAuth();
+  
   const [clients, setClients] = useState<Client[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [searchText, setSearchText] = useState<string>("");
@@ -79,19 +81,51 @@ export default function ClientsManagement() {
 
       try {
         // Exécution en parallèle pour optimiser le pipe réseau
-        const [profilesResponse, requestsResponse] = await Promise.all([
+        const [profilesResponse, requestsResponse, convsResponse] = await Promise.all([
           supabase
             .from("profiles")
             .select("id, full_name, email, phone, city, created_at")
             .order("created_at", { ascending: false }),
-          supabase.from("devis_requests").select("client_email, created_at"),
+          supabase.from("devis_requests").select("client_id, client_email, created_at, assigned_to"),
+          userRole === "agent" && user?.id
+            ? supabase.from("conversations").select("client_id").eq("agent_id", user.id)
+            : Promise.resolve({ data: null, error: null })
         ]);
 
         if (profilesResponse.error) throw profilesResponse.error;
         if (requestsResponse.error) throw requestsResponse.error;
+        if (userRole === "agent" && convsResponse?.error) throw convsResponse.error;
 
-        const profiles = profilesResponse.data;
-        const allReqs = requestsResponse.data;
+        const profiles = profilesResponse.data || [];
+        const allReqs = requestsResponse.data || [];
+
+        // Filtrage de la visibilité des dossiers
+        let filteredProfiles = profiles;
+        let filteredReqs = allReqs;
+
+        if (userRole === "agent" && user?.id) {
+          const assignedClientIds = new Set<string>();
+          const assignedClientEmails = new Set<string>();
+
+          if (convsResponse?.data) {
+            convsResponse.data.forEach((c: any) => {
+              if (c.client_id) assignedClientIds.add(c.client_id);
+            });
+          }
+          allReqs.forEach((r: any) => {
+            if (r.assigned_to === user.id) {
+              if (r.client_id) assignedClientIds.add(r.client_id);
+              if (r.client_email) assignedClientEmails.add(r.client_email);
+            }
+          });
+
+          // L'agent ne voit que les profils qui lui sont assignés
+          filteredProfiles = profiles.filter((p: any) => 
+            assignedClientIds.has(p.id) || (p.email && assignedClientEmails.has(p.email))
+          );
+          // L'agent ne compte que les requêtes qui lui sont assignées
+          filteredReqs = allReqs.filter((r: any) => r.assigned_to === user.id);
+        }
 
         if (!isMounted) return;
 
@@ -100,7 +134,8 @@ export default function ClientsManagement() {
           string,
           { count: number; lastDate: string | null }
         > = {};
-        (allReqs || []).forEach((r) => {
+        
+        filteredReqs.forEach((r) => {
           if (!r.client_email) return;
           const e = r.client_email;
           if (!reqsMap[e]) reqsMap[e] = { count: 0, lastDate: null };
@@ -110,7 +145,7 @@ export default function ClientsManagement() {
           }
         });
 
-        const merged: Client[] = (profiles || []).map((p) => {
+        const merged: Client[] = filteredProfiles.map((p) => {
           const info = p.email ? reqsMap[p.email] : undefined;
           return {
             ...p,
@@ -119,19 +154,19 @@ export default function ClientsManagement() {
           };
         });
 
-        // Fallback stratégique si aucun profil n'est synchronisé
-        if (merged.length === 0 && allReqs && allReqs.length > 0) {
+        // Fallback stratégique si aucun profil n'est synchronisé (pour les demandes orphelines)
+        if (merged.length === 0 && filteredReqs.length > 0) {
           const uniqueEmails = [
-            ...new Set(allReqs.map((r) => r.client_email).filter(Boolean)),
+            ...new Set(filteredReqs.map((r) => r.client_email).filter(Boolean)),
           ];
           const fallback: Client[] = uniqueEmails.map((email) => ({
-            id: email!,
-            email,
+            id: email as string,
+            email: email as string,
             full_name: null,
             phone: null,
             city: null,
-            demandesCount: reqsMap[email!]?.count ?? 0,
-            lastActivity: reqsMap[email!]?.lastDate ?? null,
+            demandesCount: reqsMap[email as string]?.count ?? 0,
+            lastActivity: reqsMap[email as string]?.lastDate ?? null,
           }));
           setClients(fallback);
         } else {
@@ -151,7 +186,7 @@ export default function ClientsManagement() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [userRole, user?.id]);
 
   // ── Filtre recherche côté client ───────────────────────────────────────────
   const filtered = useMemo(() => {
@@ -179,11 +214,18 @@ export default function ClientsManagement() {
     }
 
     try {
-      const { data, error } = await supabase
+      let query = supabase
         .from("devis_requests")
         .select("*")
         .eq("client_email", client.email)
         .order("created_at", { ascending: false });
+
+      // L'agent ne doit voir que ses propres requêtes de devis, même dans le tiroir du client
+      if (userRole === "agent" && user?.id) {
+        query = query.eq("assigned_to", user.id);
+      }
+
+      const { data, error } = await query;
 
       if (error) throw error;
       const decryptedData = data ? decryptDevisRequests(data) : [];

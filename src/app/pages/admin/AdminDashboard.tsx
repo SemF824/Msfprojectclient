@@ -1,3 +1,4 @@
+// src/app/pages/admin/AdminDashboard.tsx
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { motion, Variants } from "motion/react";
@@ -13,7 +14,7 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
-import { supabase } from "../../../hooks/useSupabaseAuth";
+import { supabase, useSupabaseAuth } from "../../../hooks/useSupabaseAuth";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { decryptDevisRequests } from "../../../utils/devisEncryption";
@@ -45,18 +46,26 @@ const colorMap: Record<string, { bg: string; text: string }> = {
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
+  const { user, userRole } = useSupabaseAuth();
 
   // ── Fetch Global & Parallèle (React Query) ──
   const { data: dashboardData, isLoading } = useQuery({
-    queryKey: ["admin_dashboard_stats"],
+    queryKey: ["admin_dashboard_stats", user?.id, userRole],
     queryFn: async () => {
       if (!supabase) throw new Error("Supabase non initialisé");
 
+      let requestsQuery = supabase
+        .from("devis_requests")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      // Filtrage strict des demandes si l'utilisateur est un agent
+      if (userRole === "agent" && user?.id) {
+        requestsQuery = requestsQuery.eq("assigned_to", user.id);
+      }
+
       const [requestsRes, propertiesRes] = await Promise.all([
-        supabase
-          .from("devis_requests")
-          .select("*")
-          .order("created_at", { ascending: false }),
+        requestsQuery,
         supabase
           .from("properties")
           .select("id", { count: "exact", head: true }),
@@ -94,7 +103,14 @@ export default function AdminDashboard() {
   const exportToCSV = async () => {
     if (!supabase) return;
     try {
-      const { data, error } = await supabase.from("devis_requests").select("*");
+      let exportQuery = supabase.from("devis_requests").select("*");
+      
+      // Restriction de l'export CSV pour les agents
+      if (userRole === "agent" && user?.id) {
+        exportQuery = exportQuery.eq("assigned_to", user.id);
+      }
+      
+      const { data, error } = await exportQuery;
       if (error) throw error;
 
       if (!data || data.length === 0) {
@@ -182,21 +198,21 @@ export default function AdminDashboard() {
       value: stats.totalRequests,
       icon: FileText,
       color: "blue",
-      desc: "Flux global des opportunités",
+      desc: userRole === "agent" ? "Vos opportunités assignées" : "Flux global des opportunités",
     },
     {
       title: "En attente / Cours",
       value: stats.pendingRequests,
       icon: Clock,
       color: "amber",
-      desc: "Dossiers en cours d'analyse",
+      desc: userRole === "agent" ? "Vos dossiers en cours d'analyse" : "Dossiers en cours d'analyse",
     },
     {
       title: "Dossiers Approuvés",
       value: stats.approvedRequests,
       icon: CheckCircle,
       color: "green",
-      desc: "Projets validés MSF Congo",
+      desc: userRole === "agent" ? "Vos projets validés" : "Projets validés MSF Congo",
     },
     {
       title: "Biens Actifs",
@@ -216,7 +232,7 @@ export default function AdminDashboard() {
             Vue d'ensemble
           </h1>
           <p className="text-gray-500 text-sm mt-1">
-            Supervision globale et performance opérationnelle
+            {userRole === "agent" ? "Supervision de vos performances et dossiers" : "Supervision globale et performance opérationnelle"}
           </p>
         </div>
         <div className="text-xs font-semibold px-4 py-2 bg-gray-100 rounded-xl border border-gray-200 text-gray-600 flex items-center gap-2 shadow-sm">
@@ -268,7 +284,7 @@ export default function AdminDashboard() {
                 Demandes Récentes
               </h2>
               <p className="text-xs text-gray-400 mt-0.5">
-                Dernières entrées du pipeline prospects
+                Dernières entrées de votre pipeline
               </p>
             </div>
             <button

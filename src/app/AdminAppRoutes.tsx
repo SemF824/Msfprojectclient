@@ -3,6 +3,7 @@ import { lazy, Suspense } from "react";
 import AdminLayout from "./components/AdminLayout";
 import ProtectedAdminRoute from "./components/ProtectedAdminRoute";
 import SuperAdminGuard from "./components/SuperAdminGuard";
+import AdminRoleGuard from "./components/AdminRoleGuard";
 
 // Loading asynchrone rapide pour l'admin
 import AdminLogin from "./pages/admin/AdminLogin";
@@ -56,8 +57,22 @@ export default function AdminAppRoutes() {
           <Route path="clients" element={<ClientsManagement />} />
           <Route path="messages" element={<AdminMessages />} />
           <Route path="documents" element={<ClientsDocuments />} />
-          <Route path="statistiques" element={<StatistiquesPage />} />
-          <Route path="parametres" element={<ParametresPage />} />
+          <Route
+            path="statistiques"
+            element={
+              <AdminRoleGuard>
+                <StatistiquesPage />
+              </AdminRoleGuard>
+            }
+          />
+          <Route
+            path="parametres"
+            element={
+              <AdminRoleGuard>
+                <ParametresPage />
+              </AdminRoleGuard>
+            }
+          />
 
           {/* Fusion et sécurisation de la zone critique de gestion du personnel */}
           <Route

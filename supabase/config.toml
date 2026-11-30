@@ -9,3 +9,14 @@ entrypoint = "./functions/calendly-webhook/index.ts"
 # Specifies static files to be bundled with the function. Supports glob patterns.
 # For example, if you want to serve static HTML pages in your function:
 # static_files = [ "./functions/calendly-webhook/*.html" ]
+
+[functions.generate-sumsub-token]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/generate-sumsub-token/index.ts"
+
+[functions.sumsub-webhook]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/sumsub-webhook/index.ts"
+

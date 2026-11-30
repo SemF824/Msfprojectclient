@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { motion } from "motion/react";
 import { Link, useParams, useNavigate } from "react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -13,25 +13,18 @@ import {
   Calendar,
   DollarSign,
   CheckCircle2,
-  XCircle,
-  Clock,
   AlertCircle,
-  Download,
-  Upload,
-  Eye,
-  Trash2,
   MessageSquare,
   Send,
-  Save,
   Briefcase,
   Home,
   RefreshCcw,
-  ExternalLink,
   MessageCircle,
+  Users
 } from "lucide-react";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
-import { supabase } from "../../../hooks/useSupabaseAuth";
+import { supabase, useSupabaseAuth } from "../../../hooks/useSupabaseAuth";
 import { decryptDevisRequest } from "../../../utils/devisEncryption";
 import type { DevisRequest, Property } from "../../../types/database.types";
 import { toast } from "sonner";
@@ -42,6 +35,7 @@ export default function DemandeDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { user, userRole } = useSupabaseAuth();
 
   const [newNote, setNewNote] = useState("");
   const [internalNotes, setInternalNotes] = useState<string[]>([]);
@@ -51,7 +45,6 @@ export default function DemandeDetail() {
     data: devis,
     isLoading: isLoadingDevis,
     error: devisError,
-    refetch,
   } = useQuery<DevisRequest | null>({
     queryKey: ["admin_devis_detail", id],
     queryFn: async () => {
@@ -88,7 +81,23 @@ export default function DemandeDetail() {
     enabled: Boolean(devis?.property_id),
   });
 
-  // 3. Mutation de mise à jour du statut
+  // 3. Liste du staff pour l'assignation (admin & superadmin uniquement)
+  const { data: staffList = [] } = useQuery({
+    queryKey: ["admin_staff_list"],
+    queryFn: async () => {
+      if (!supabase) return [];
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, full_name, email, role")
+        .in("role", ["admin", "superadmin", "agent"]);
+      if (error) throw error;
+      return data || [];
+    },
+    staleTime: 1000 * 60 * 60,
+    enabled: userRole === "admin" || userRole === "superadmin",
+  });
+
+  // 4. Mutation de mise à jour du statut
   const statusMutation = useMutation({
     mutationFn: async (newStatus: DevisRequest["status"]) => {
       if (!supabase || !id) throw new Error("Supabase non initialisé");
@@ -118,7 +127,30 @@ export default function DemandeDetail() {
     },
   });
 
-  // 4. Enregistrement de note interne (stockage local sécurisé)
+  // 5. Mutation d'assignation d'agent
+  const assignDevisMutation = useMutation({
+    mutationFn: async (assigned_to: string | null) => {
+      if (!supabase || !id) throw new Error("Supabase non disponible");
+      const { error } = await supabase
+        .from("devis_requests")
+        .update({ assigned_to, updated_at: new Date().toISOString() })
+        .eq("id", id);
+      if (error) throw error;
+      return assigned_to;
+    },
+    onSuccess: (assigned_to) => {
+      queryClient.setQueryData(
+        ["admin_devis_detail", id],
+        (old: DevisRequest | null | undefined) =>
+          old ? { ...old, assigned_to } : old,
+      );
+      queryClient.invalidateQueries({ queryKey: ["admin_devis_requests"] });
+      toast.success("Dossier assigné avec succès.");
+    },
+    onError: () => toast.error("Échec de l'assignation du dossier."),
+  });
+
+  // 6. Enregistrement de note interne (stockage local sécurisé)
   const handleAddNote = () => {
     if (!newNote.trim() || !id) return;
     const formatted = `[${format(new Date(), "dd/MM/yyyy HH:mm")}] ${newNote.trim()}`;
@@ -190,6 +222,27 @@ export default function DemandeDetail() {
           className="bg-[#0a0f1e] text-white hover:bg-[#1a233a] cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4 mr-2" /> Retour aux demandes
+        </Button>
+      </div>
+    );
+  }
+
+  // --- SÉCURITÉ : VERROUILLAGE DE L'ACCÈS AGENT ---
+  if (userRole === "agent" && devis.assigned_to !== user?.id) {
+    return (
+      <div className="min-h-[70vh] p-8 max-w-2xl mx-auto flex flex-col items-center justify-center text-center">
+        <AlertCircle className="w-16 h-16 text-rose-500 mb-4" />
+        <h1 className="text-2xl font-bold text-[#0a0f1e] mb-2">
+          Accès Refusé
+        </h1>
+        <p className="text-gray-500 mb-6">
+          Vous n'avez pas l'autorisation de consulter ce dossier. Il ne vous est pas assigné.
+        </p>
+        <Button
+          onClick={() => navigate("/admin/demandes")}
+          className="bg-[#0a0f1e] text-white hover:bg-[#1a233a] cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4 mr-2" /> Retour à mes dossiers
         </Button>
       </div>
     );
@@ -497,11 +550,11 @@ export default function DemandeDetail() {
               />
               <Button
                 onClick={handleAddNote}
-                disabled={!newNote.trim() || saveNoteMutation.isPending}
+                disabled={!newNote.trim()}
                 size="sm"
                 className="bg-[#0a0f1e] text-white hover:bg-[#1a233a] cursor-pointer"
               >
-                {saveNoteMutation.isPending ? "Ajout..." : "Enregistrer"}
+                Enregistrer
               </Button>
             </div>
           </motion.div>
@@ -538,6 +591,29 @@ export default function DemandeDetail() {
                   <option value="rejete">Rejeté / Sans Suite</option>
                 </select>
               </div>
+
+              {/* Assignation (Admin / Superadmin uniquement) */}
+              {(userRole === "admin" || userRole === "superadmin") && (
+                <div className="pt-4 border-t border-gray-100">
+                  <label className="text-xs text-gray-500 mb-1.5 flex items-center gap-1.5 font-medium">
+                    <Users className="w-3.5 h-3.5" />
+                    Assigné à
+                  </label>
+                  <select
+                    value={devis.assigned_to || ""}
+                    onChange={(e) => assignDevisMutation.mutate(e.target.value || null)}
+                    disabled={assignDevisMutation.isPending}
+                    className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm text-[#0a0f1e] font-semibold focus:outline-none focus:border-[#d4af37] cursor-pointer"
+                  >
+                    <option value="">-- Non assigné --</option>
+                    {staffList.map((staff) => (
+                      <option key={staff.id} value={staff.id}>
+                        {staff.full_name || staff.email} ({staff.role})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="pt-4 border-t border-gray-100">
                 <span className="text-xs text-gray-400 block mb-2">Actions rapides</span>

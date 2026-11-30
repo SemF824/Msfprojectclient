@@ -28,6 +28,7 @@ import {
   decryptDocument,
   type RecipientKeyData,
 } from "../../utils/crypto/documentCrypto";
+import { ensureUserE2EEKeysReady } from "../../utils/crypto/e2ee";
 
 const BUCKET = "msf-private-docs";
 const MAX_SIZE_MB = 25;
@@ -186,17 +187,13 @@ export default function ClientDocuments() {
     setUploadProgress(10);
 
     try {
-      const { data: clientKey, error: clientKeyErr } = await supabase
+      const localKeys = await ensureUserE2EEKeysReady(supabase, authUser.id);
+
+      const { data: clientKey } = await supabase
         .from("user_public_keys")
         .select("ecdh_pub_key")
         .eq("user_id", authUser.id)
-        .single();
-
-      if (clientKeyErr || !clientKey) {
-        throw new Error(
-          "Vos clés E2EE ne sont pas initialisées. Vous ne pouvez pas chiffrer ce document.",
-        );
-      }
+        .maybeSingle();
 
       setUploadProgress(20);
 
@@ -205,29 +202,43 @@ export default function ClientDocuments() {
         .select("user_id")
         .in("role", ["admin", "superadmin"]);
 
-      const adminIds = adminRoles ? adminRoles.map((r) => r.user_id) : [];
+      // Si le client a déjà été transféré à un agent pour finaliser sa commande,
+      // inclure uniquement cet agent en plus des admins et superadmins
+      const { data: assignedConvs } = await supabase
+        .from("conversations")
+        .select("agent_id")
+        .eq("client_id", authUser.id)
+        .not("agent_id", "is", null);
+
+      const staffIds = new Set<string>();
+      (adminRoles || []).forEach((r) => staffIds.add(r.user_id));
+      (assignedConvs || []).forEach((c) => {
+        if (c.agent_id) staffIds.add(c.agent_id);
+      });
+
       let adminKeys: {
         user_id: string;
         ecdh_pub_key?: JsonWebKey;
         ecdh_pub?: JsonWebKey;
       }[] = [];
 
-      if (adminIds.length > 0) {
+      if (staffIds.size > 0) {
         const { data: keys } = await supabase
           .from("user_public_keys")
           .select("user_id, ecdh_pub_key")
-          .in("user_id", adminIds);
+          .in("user_id", Array.from(staffIds));
         if (keys) adminKeys = keys;
       }
 
       const clientPubKey =
-        (clientKey as { ecdh_pub_key?: JsonWebKey; ecdh_pub?: JsonWebKey })
-          .ecdh_pub_key ||
-        (clientKey as { ecdh_pub_key?: JsonWebKey; ecdh_pub?: JsonWebKey })
-          .ecdh_pub;
+        (clientKey as { ecdh_pub_key?: JsonWebKey; ecdh_pub?: JsonWebKey } | null)
+          ?.ecdh_pub_key ||
+        (clientKey as { ecdh_pub_key?: JsonWebKey; ecdh_pub?: JsonWebKey } | null)
+          ?.ecdh_pub ||
+        localKeys?.ecdhPubJwk;
 
       if (!clientPubKey) {
-        throw new Error("Clé publique client invalide.");
+        throw new Error("Impossible d'initialiser votre clé publique de sécurité.");
       }
 
       const recipients: RecipientKeyData[] = [
@@ -245,7 +256,7 @@ export default function ClientDocuments() {
 
       setUploadProgress(30);
 
-      const encrypted = await processDocumentForUpload(file, recipients);
+      const encrypted = await processDocumentForUpload(file, recipients, authUser.id);
       setUploadProgress(60);
 
       const fname = safeFilename(file.name);
@@ -388,6 +399,7 @@ export default function ClientDocuments() {
         senderEcdsa,
         accessKey.encrypted_aes_key,
         ephemeralKey,
+        authUser.id,
       );
 
       if (!isValidSignature) {

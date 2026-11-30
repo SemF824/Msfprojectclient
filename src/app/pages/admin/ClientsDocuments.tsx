@@ -63,7 +63,7 @@ interface ClientGroup {
 interface ToastItem { id: string; type: "ok" | "err" | "warn"; text: string; }
 
 export default function ClientsDocuments() {
-  const { user } = useSupabaseAuth();
+  const { user, userRole } = useSupabaseAuth();
   const [clientGroups, setClientGroups] = useState<ClientGroup[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -102,13 +102,53 @@ export default function ClientsDocuments() {
         .order("created_at", { ascending: false });
 
       if (docsError) throw docsError;
-      if (!docsData || docsData.length === 0) {
+      
+      let filteredDocs = docsData || [];
+      
+      // Filtrage strict : l'agent ne voit que les documents des clients qui lui sont assignés
+      if (userRole === "agent" && user?.id) {
+        const [requestsResponse, convsResponse] = await Promise.all([
+          supabase.from("devis_requests").select("client_id, client_email").eq("assigned_to", user.id),
+          supabase.from("conversations").select("client_id").eq("agent_id", user.id)
+        ]);
+
+        const allowedUserIds = new Set<string>();
+        const assignedEmails = new Set<string>();
+
+        if (requestsResponse.data) {
+          requestsResponse.data.forEach((r: any) => {
+            if (r.client_id) allowedUserIds.add(r.client_id);
+            if (r.client_email) assignedEmails.add(r.client_email);
+          });
+        }
+        
+        if (convsResponse.data) {
+          convsResponse.data.forEach((c: any) => {
+            if (c.client_id) allowedUserIds.add(c.client_id);
+          });
+        }
+
+        if (assignedEmails.size > 0) {
+          const { data: profilesFromEmails } = await supabase
+            .from("profiles")
+            .select("id")
+            .in("email", Array.from(assignedEmails));
+            
+          if (profilesFromEmails) {
+            profilesFromEmails.forEach((p: any) => allowedUserIds.add(p.id));
+          }
+        }
+
+        filteredDocs = filteredDocs.filter(d => allowedUserIds.has(d.user_id));
+      }
+
+      if (filteredDocs.length === 0) {
         setClientGroups([]);
         return;
       }
 
-      // 2. Extraire les user_id uniques
-      const userIds = [...new Set(docsData.map(d => d.user_id))];
+      // 2. Extraire les user_id uniques à partir des documents filtrés
+      const userIds = [...new Set(filteredDocs.map(d => d.user_id))];
 
       // 3. Récupérer les profils correspondants
       const { data: profilesData, error: profilesError } = await supabase
@@ -123,7 +163,7 @@ export default function ClientsDocuments() {
         user_id: profile.id,
         email: profile.email || "Email inconnu",
         full_name: profile.full_name || "Client non nommé",
-        documents: docsData.filter(d => d.user_id === profile.id)
+        documents: filteredDocs.filter(d => d.user_id === profile.id)
       }));
 
       // Trier : Clients avec documents en attente en premier
@@ -144,7 +184,7 @@ export default function ClientsDocuments() {
     }
   };
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { loadData(); }, [userRole, user?.id]);
 
   // ─── Actions sur les documents ──────────────────────────────────────────────
   const toggleExpand = (userId: string) => {
@@ -161,9 +201,7 @@ export default function ClientsDocuments() {
     setLoadingSig(doc.id);
 
     try {
-      // Si le document possède les métadonnées E2EE
       if (doc.iv && doc.signature) {
-        // 1. Récupération de la clé d'accès enveloppée pour cet administrateur
         const { data: accessKey, error: accErr } = await supabase
           .from("document_access_keys")
           .select("*")
@@ -175,7 +213,6 @@ export default function ClientsDocuments() {
           throw new Error("Clé d'accès E2EE introuvable pour ce document.");
         }
 
-        // 2. Récupération de la clé publique de l'expéditeur
         const { data: senderKey, error: sendErr } = await supabase
           .from("user_public_keys")
           .select("ecdsa_pub_key")
@@ -186,14 +223,12 @@ export default function ClientsDocuments() {
           throw new Error("Clé publique de signature introuvable.");
         }
 
-        // 3. Téléchargement du binaire chiffré
         const { data: blob, error: dlErr } = await supabase.storage
           .from(BUCKET)
           .download(doc.storage_path);
 
         if (dlErr || !blob) throw dlErr;
 
-        // 4. Déchiffrement et vérification de la signature ECDSA
         const senderEcdsa = (senderKey as any).ecdsa_pub_key || (senderKey as any).ecdsa_pub;
         const ephemeralKey = (accessKey as any).ephemeral_pub_key || (accessKey as any).ephemeral_pub;
 
@@ -224,7 +259,6 @@ export default function ClientsDocuments() {
           link.click();
         }
       } else {
-        // Fallback pour anciens documents
         const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(doc.storage_path, TTL);
         if (error || !data?.signedUrl) throw error;
 

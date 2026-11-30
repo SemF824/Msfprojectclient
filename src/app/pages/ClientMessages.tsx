@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useSupabaseAuth, supabase } from "../../hooks/useSupabaseAuth";
 import { Conversation } from "../../types/database.types";
 import { encryptChatMessage } from "../../utils/crypto/messageCrypto";
+import { ensureUserE2EEKeysReady } from "../../utils/crypto/e2ee";
 import type { RecipientKeyData } from "../../utils/crypto/documentCrypto";
 import EncryptedChat from "../components/ui/EncryptedChat";
 import Breadcrumb from "../components/Breadcrumb";
@@ -38,6 +39,8 @@ export default function ClientMessages() {
     setError(null);
 
     try {
+      await ensureUserE2EEKeysReady(supabase, user.id);
+
       const { data, error: convErr } = await supabase
         .from("conversations")
         .select("*")
@@ -114,7 +117,12 @@ export default function ClientMessages() {
     setCreateError(null);
 
     try {
-      // 1. Récupérer les clés publiques des destinataires (client + admins)
+      // 0. Garantir l'initialisation et la synchronisation des clés E2EE du client
+      const localKeys = await ensureUserE2EEKeysReady(supabase, user.id);
+
+      // 1. Récupérer les clés publiques des destinataires initiaux :
+      // Dès l'arrivée du client, seuls les Admins et SuperAdmins sont destinataires.
+      // Les agents ne verront la conversation que lorsqu'elle leur sera transférée pour finaliser la commande.
       const { data: adminRoles } = await supabase
         .from("user_roles")
         .select("user_id")
@@ -123,28 +131,41 @@ export default function ClientMessages() {
       const recipientIds = new Set<string>([user.id]);
       (adminRoles || []).forEach((r) => recipientIds.add(r.user_id));
 
-      const { data: publicKeys, error: keyErr } = await supabase
+      const { data: publicKeys } = await supabase
         .from("user_public_keys")
         .select("user_id, ecdh_pub_key")
         .in("user_id", Array.from(recipientIds));
 
-      if (keyErr || !publicKeys || publicKeys.length === 0) {
-        throw new Error("Clés publiques introuvables. Initialisation de sécurité requise.");
+      const recipients: RecipientKeyData[] = (publicKeys || [])
+        .map((k: any) => ({
+          recipientId: k.user_id,
+          ecdhPubJwk: k.ecdh_pub_key || k.ecdh_pub,
+        }))
+        .filter((r) => Boolean(r.recipientId && r.ecdhPubJwk));
+
+      if (
+        localKeys?.ecdhPubJwk &&
+        !recipients.some((r) => r.recipientId === user.id)
+      ) {
+        recipients.push({
+          recipientId: user.id,
+          ecdhPubJwk: localKeys.ecdhPubJwk,
+        });
       }
 
-      const recipients: RecipientKeyData[] = publicKeys.map((k: any) => ({
-        recipientId: k.user_id,
-        ecdhPubJwk: k.ecdh_pub_key || k.ecdh_pub,
-      }));
-
       // 2. Chiffrer et signer le premier message
-      const encrypted = await encryptChatMessage(newFirstMessage.trim(), recipients);
+      const encrypted = await encryptChatMessage(
+        newFirstMessage.trim(),
+        recipients,
+        user.id
+      );
 
-      // 3. Créer la conversation
+      // 3. Créer la conversation (agent_id: null -> visible uniquement par les Admins et SuperAdmins)
       const { data: convData, error: convError } = await supabase
         .from("conversations")
         .insert({
           client_id: user.id,
+          agent_id: null,
           subject: newSubject.trim(),
           status: "open",
         })
@@ -170,19 +191,26 @@ export default function ClientMessages() {
 
       if (msgError) throw msgError;
 
-      // 5. Distribuer les clés d'accès
-      const accessKeyRows = encrypted.accessKeys.map((ak) => ({
-        message_id: msgData.id,
-        recipient_id: ak.recipientId,
-        encrypted_aes_key: ak.encryptedAesKey,
-        ephemeral_pub: ak.ephemeralPubKey,
-      }));
+      // 5. Distribuer les clés d'accès aux Admins, SuperAdmins et au Client
+      if (encrypted.accessKeys.length > 0) {
+        const accessKeyRows = encrypted.accessKeys.map((ak) => ({
+          message_id: msgData.id,
+          recipient_id: ak.recipientId,
+          encrypted_aes_key: ak.encryptedAesKey,
+          ephemeral_pub: ak.ephemeralPubKey,
+        }));
 
-      const { error: accessKeysErr } = await supabase
-        .from("message_access_keys")
-        .insert(accessKeyRows);
+        const { error: accessKeysErr } = await supabase
+          .from("message_access_keys")
+          .insert(accessKeyRows);
 
-      if (accessKeysErr) throw accessKeysErr;
+        if (accessKeysErr) {
+          console.warn(
+            "[ClientMessages] Avertissement insertion message_access_keys :",
+            accessKeysErr.message
+          );
+        }
+      }
 
       setNewSubject("");
       setNewFirstMessage("");

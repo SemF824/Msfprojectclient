@@ -30,7 +30,7 @@ export default function AdminLayout() {
   const navigate = useNavigate();
   const { user, userRole, signOut } = useSupabaseAuth();
 
-  // Navigation de base pour tous les admins
+  // Navigation commune pour tous les membres du staff (Agent, Admin, SuperAdmin)
   const baseNavigation = [
     { name: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
     {
@@ -42,11 +42,15 @@ export default function AdminLayout() {
     { name: "Propriétés", href: "/admin/proprietes", icon: Building2 },
     { name: "Clients", href: "/admin/clients", icon: Users },
     { name: "Archives Documents", href: "/admin/documents", icon: FolderOpen },
+  ];
+
+  // Liens de gestion réservés aux Administrateurs et SuperAdministrateurs
+  const adminNavigation = [
     { name: "Statistiques", href: "/admin/statistiques", icon: BarChart3 },
     { name: "Paramètres", href: "/admin/parametres", icon: Settings },
   ];
 
-  // Liens supplémentaires réservés au superadmin
+  // Liens de gouvernance réservés exclusivement au SuperAdministrateur
   const superadminNavigation = [
     {
       name: "Gestion de l'Équipe",
@@ -62,11 +66,13 @@ export default function AdminLayout() {
     },
   ];
 
-  // Combiner les navigations selon le rôle
+  // Construction de la navigation selon le niveau de privilège
   const navigation =
     userRole === "superadmin"
-      ? [...baseNavigation, ...superadminNavigation]
-      : baseNavigation;
+      ? [...baseNavigation, ...adminNavigation, ...superadminNavigation]
+      : userRole === "admin"
+        ? [...baseNavigation, ...adminNavigation]
+        : baseNavigation;
 
   const isActive = (href: string) =>
     location.pathname === href || location.pathname.startsWith(href + "/");
@@ -103,15 +109,24 @@ export default function AdminLayout() {
         </span>
       );
     }
+    if (userRole === "agent") {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold rounded-full">
+          AGENT
+        </span>
+      );
+    }
     return null;
   };
 
-  // Moteur de Notifications (contact_requests)
+  // Moteur de Notifications (contact_requests) — Visible uniquement par les Admins et SuperAdmins
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase || userRole === "agent") {
+      setUnreadContactsCount(0);
+      return;
+    }
 
     const fetchUnreadContacts = async () => {
-      // Re-vérification stricte pour le compilateur TypeScript dans la closure
       if (!supabase) return;
 
       const { count, error } = await supabase
@@ -136,12 +151,11 @@ export default function AdminLayout() {
       .subscribe();
 
     return () => {
-      // Re-vérification pour la fonction de nettoyage
       if (supabase) {
         supabase.removeChannel(channel);
       }
     };
-  }, []);
+  }, [userRole]);
 
   // SÉCURITÉ : Déconnexion ou retour
   const handlePublicSiteReturn = async () => {
@@ -248,14 +262,16 @@ export default function AdminLayout() {
                     </p>
                     {getRoleBadge()}
                   </div>
-                  <Link
-                    to="/admin/parametres"
-                    className="flex items-center gap-3 px-4 py-2 text-gray-700 hover:bg-gray-100 transition-colors"
-                    onClick={() => setIsUserMenuOpen(false)}
-                  >
-                    <Settings className="w-4 h-4 text-[#d4af37]" />
-                    <span className="text-sm">Paramètres</span>
-                  </Link>
+                  {userRole !== "agent" && (
+                    <Link
+                      to="/admin/parametres"
+                      className="flex items-center gap-3 px-4 py-2 text-gray-700 hover:bg-gray-100 transition-colors"
+                      onClick={() => setIsUserMenuOpen(false)}
+                    >
+                      <Settings className="w-4 h-4 text-[#d4af37]" />
+                      <span className="text-sm">Paramètres</span>
+                    </Link>
+                  )}
                   {userRole === "superadmin" && (
                     <>
                       <Link
@@ -311,7 +327,7 @@ export default function AdminLayout() {
           {navigation.map((item) => {
             const Icon = item.icon;
             const active = isActive(item.href);
-            // Conversion stricte en booléen pour apaiser TypeScript
+            // Conversion stricte en booléen pour TypeScript
             const isSuperadminOnly =
               "superadminOnly" in item ? Boolean(item.superadminOnly) : false;
 
@@ -331,7 +347,6 @@ export default function AdminLayout() {
               >
                 <Icon className="w-5 h-5" />
                 <span className="flex-1 text-sm">{item.name}</span>
-                {/* L'évaluation est maintenant strictement booléenne */}
                 {isSuperadminOnly && !active && (
                   <Shield className="w-4 h-4 opacity-50" />
                 )}

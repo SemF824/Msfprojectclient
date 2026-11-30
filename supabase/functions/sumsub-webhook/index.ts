@@ -27,15 +27,54 @@ interface SumsubWebhookPayload {
   clientId?: string;
 }
 
+// Cache en mémoire pour le secret du Webhook
+let cachedWebhookSecret: { value: string; expiresAt: number } | null = null;
+const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+async function getWebhookSecret(supabaseAdmin: any): Promise<string> {
+  const now = Date.now();
+  if (cachedWebhookSecret && cachedWebhookSecret.expiresAt > now) {
+    return cachedWebhookSecret.value;
+  }
+
+  // 1. Lecture prioritaire depuis le Vault Supabase
+  try {
+    const { data, error } = await supabaseAdmin.rpc("get_vault_secret", {
+      secret_name: "SUMSUB_WEBHOOK_SECRET",
+    });
+    if (!error && typeof data === "string" && data.trim().length > 0) {
+      cachedWebhookSecret = { value: data.trim(), expiresAt: now + CACHE_TTL_MS };
+      return data.trim();
+    }
+  } catch (_e) {
+    // Fallback si RPC indisponible
+  }
+
+  // 2. Fallback sur l'environnement
+  const envVal = Deno.env.get("SUMSUB_WEBHOOK_SECRET");
+  if (envVal) {
+    cachedWebhookSecret = { value: envVal, expiresAt: now + CACHE_TTL_MS };
+    return envVal;
+  }
+
+  return "";
+}
+
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
   try {
-    const webhookSecret = Deno.env.get("SUMSUB_WEBHOOK_SECRET");
+    // Client Supabase avec le rôle Service Role pour bypasser les restrictions RLS et lire le Vault
+    const supabaseAdmin = createClient(
+      Deno.env.get("SUPABASE_URL") ?? "",
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+    );
+
+    const webhookSecret = await getWebhookSecret(supabaseAdmin);
     if (!webhookSecret) {
-      return new Response(JSON.stringify({ error: "Configuration serveur incomplète" }), {
+      return new Response(JSON.stringify({ error: "Clé secrète Webhook non trouvée dans le Vault Supabase" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -81,12 +120,6 @@ serve(async (req: Request) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-
-    // Client Supabase avec le rôle Service Role pour bypasser les restrictions RLS
-    const supabaseAdmin = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
-    );
 
     let kycStatus: "not_started" | "pending" | "approved" | "rejected" = "not_started";
     let isPhoneVerified = false;

@@ -10,13 +10,13 @@ import {
   FolderLock,
   ArrowLeft,
   RefreshCw,
-  Archive,
   ArchiveRestore,
   Users,
   Shield,
   UserX,
   User,
   Mail,
+  PlusCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -26,6 +26,7 @@ interface ProfileItem {
   full_name?: string;
   avatar_url?: string;
   role?: string;
+  created_at?: string;
 }
 
 interface TeamMember {
@@ -39,6 +40,8 @@ interface TeamMember {
 export default function AdminMessages() {
   const { user, userRole } = useSupabaseAuth();
   const isSuperAdmin = userRole === "superadmin";
+  const isDirection = userRole === "admin" || userRole === "superadmin";
+  const canAssign = userRole === "admin" || userRole === "superadmin";
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [profilesMap, setProfilesMap] = useState<Record<string, ProfileItem>>({});
@@ -54,15 +57,14 @@ export default function AdminMessages() {
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
 
-  // 1. Récupération stricte des membres de l'équipe MSF (Admins et SuperAdmins uniquement)
+  // 1. Récupération des membres de l'équipe (Admin, SuperAdmin et Agent)
   const fetchTeamMembers = useCallback(async () => {
     if (!supabase) return;
     try {
-      // Filtrage strict : seuls les comptes avec le rôle admin ou superadmin sont retenus
       const { data: roles, error: rolesErr } = await supabase
         .from("user_roles")
         .select("user_id, role")
-        .in("role", ["admin", "superadmin"]);
+        .in("role", ["admin", "superadmin", "agent"]);
 
       if (rolesErr) throw rolesErr;
 
@@ -77,35 +79,17 @@ export default function AdminMessages() {
         .select("id, email, full_name, avatar_url")
         .in("id", staffIds);
 
+      let fallbackProfs = profs;
       if (profErr) {
-        // Tentative de fallback si la colonne avatar_url n'est pas encore créée
-        const { data: fallbackProfs } = await supabase
+        const { data: fallback } = await supabase
           .from("profiles")
           .select("id, email, full_name")
           .in("id", staffIds);
-
-        const members: TeamMember[] = (roles || []).map((r) => {
-          const p = (fallbackProfs || []).find((prof) => prof.id === r.user_id);
-          let displayName = p?.full_name?.trim();
-          if (!displayName && p?.email) {
-            const prefix = p.email.split("@")[0];
-            displayName = prefix.charAt(0).toUpperCase() + prefix.slice(1);
-          }
-          return {
-            user_id: r.user_id,
-            role: r.role,
-            email: p?.email || "Email non renseigné",
-            full_name:
-              displayName ||
-              (r.role === "superadmin" ? "Super Administrateur" : "Conseiller MSF"),
-          };
-        });
-        setTeamMembers(members);
-        return;
+        fallbackProfs = fallback;
       }
 
       const members: TeamMember[] = (roles || []).map((r) => {
-        const p = (profs || []).find((prof) => prof.id === r.user_id);
+        const p = (fallbackProfs || []).find((prof) => prof.id === r.user_id);
         
         let displayName = p?.full_name?.trim();
         if (!displayName && p?.email) {
@@ -113,43 +97,97 @@ export default function AdminMessages() {
           displayName = prefix.charAt(0).toUpperCase() + prefix.slice(1);
         }
 
+        const roleLabel =
+          r.role === "superadmin"
+            ? "Super Administrateur"
+            : r.role === "admin"
+            ? "Administrateur"
+            : "Agent MSF";
+
         return {
           user_id: r.user_id,
           role: r.role,
           email: p?.email || "Email non renseigné",
-          full_name:
-            displayName ||
-            (r.role === "superadmin" ? "Super Administrateur" : "Conseiller MSF"),
+          full_name: displayName || roleLabel,
           avatar_url: p?.avatar_url,
         };
       });
 
       setTeamMembers(members);
     } catch (err) {
-      console.error("Erreur de chargement des conseillers et administrateurs :", err);
+      console.error("Erreur de chargement de l'équipe :", err);
     }
   }, []);
 
-  // 2. Récupération des conversations et des profils clients/agents associés
+  // 2. Récupération des conversations et des nouveaux utilisateurs
   const fetchConversationsData = useCallback(async () => {
     if (!supabase) return;
     setLoading(true);
     try {
-      const { data: convs, error: convErr } = await supabase
+      let query = supabase
         .from("conversations")
         .select("*")
         .order("updated_at", { ascending: false });
 
+      // Si l'utilisateur est agent, on restreint strictement à ses dossiers
+      if (userRole === "agent" && user?.id) {
+        query = query.eq("agent_id", user.id);
+      }
+
+      const { data: convs, error: convErr } = await query;
       if (convErr) throw convErr;
 
-      const convList: Conversation[] = convs || [];
+      let convList: Conversation[] = convs || [];
+
+      // Si l'utilisateur est admin/superadmin, on affiche aussi les nouveaux inscrits n'ayant pas encore de conversation
+      if (isDirection) {
+        const { data: roles } = await supabase
+          .from("user_roles")
+          .select("user_id")
+          .in("role", ["admin", "superadmin", "agent"]);
+          
+        const staffIds = new Set((roles || []).map((r) => r.user_id));
+
+        const { data: allProfs } = await supabase
+          .from("profiles")
+          .select("id, email, full_name, avatar_url, created_at")
+          .order("created_at", { ascending: false });
+
+        if (allProfs) {
+          const clientsWithConv = new Set(convList.map((c) => c.client_id));
+          const newClients = allProfs.filter(
+            (p) => !staffIds.has(p.id) && !clientsWithConv.has(p.id)
+          );
+
+          // On crée des "fausses" conversations pour permettre la prise de contact
+          const newUsersConvs: Conversation[] = newClients.map((nc) => ({
+            id: `new_${nc.id}`,
+            client_id: nc.id,
+            agent_id: null,
+            subject: "Nouvel utilisateur (Sans conversation)",
+            status: "open",
+            created_at: nc.created_at || new Date().toISOString(),
+            updated_at: nc.created_at || new Date().toISOString(),
+          }));
+
+          convList = [...newUsersConvs, ...convList];
+
+          // Ajout au dictionnaire des profils
+          const map: Record<string, ProfileItem> = {};
+          newClients.forEach((nc) => {
+            map[nc.id] = nc;
+          });
+          setProfilesMap((prev) => ({ ...prev, ...map }));
+        }
+      }
+
       setConversations(convList);
 
       const allUserIds = Array.from(
         new Set([
           ...convList.map((c) => c.client_id),
           ...convList.map((c) => c.agent_id).filter(Boolean),
-        ]),
+        ])
       ) as string[];
 
       if (allUserIds.length > 0) {
@@ -158,37 +196,22 @@ export default function AdminMessages() {
           .select("id, email, full_name, avatar_url")
           .in("id", allUserIds);
 
-        if (profErr) {
-          // Fallback sans la colonne avatar_url si elle n'existe pas en table
-          const { data: fallbackProfs } = await supabase
-            .from("profiles")
-            .select("id, email, full_name")
-            .in("id", allUserIds);
+        const activeProfs = profErr
+          ? (
+              await supabase
+                .from("profiles")
+                .select("id, email, full_name")
+                .in("id", allUserIds)
+            ).data
+          : profs;
 
-          if (fallbackProfs) {
-            const map: Record<string, ProfileItem> = {};
-            fallbackProfs.forEach((p) => {
-              map[p.id] = p;
-            });
-            setProfilesMap((prev) => ({ ...prev, ...map }));
-          }
-        } else if (profs) {
+        if (activeProfs) {
           const map: Record<string, ProfileItem> = {};
-          profs.forEach((p) => {
+          activeProfs.forEach((p) => {
             map[p.id] = p;
           });
           setProfilesMap((prev) => ({ ...prev, ...map }));
         }
-      }
-
-      if (convList.length > 0) {
-        setSelectedConversation((prev) => {
-          if (!prev) return convList[0];
-          const match = convList.find((c) => c.id === prev.id);
-          return match || convList[0];
-        });
-      } else {
-        setSelectedConversation(null);
       }
     } catch (err: unknown) {
       console.error("Erreur chargement des conversations admin :", err);
@@ -196,7 +219,7 @@ export default function AdminMessages() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [userRole, user?.id, isDirection]);
 
   useEffect(() => {
     fetchTeamMembers();
@@ -206,26 +229,62 @@ export default function AdminMessages() {
   // Écoute Realtime sur les conversations
   useEffect(() => {
     if (!supabase) return;
-
-    const channel = supabase
-      .channel("admin-conversations-realtime")
-      .on(
+    let channel = supabase.channel("admin-conversations-realtime");
+    
+    if (userRole === "agent" && user?.id) {
+      channel = channel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "conversations", filter: `agent_id=eq.${user.id}` },
+        () => fetchConversationsData()
+      );
+    } else {
+      channel = channel.on(
         "postgres_changes",
         { event: "*", schema: "public", table: "conversations" },
-        () => {
-          fetchConversationsData();
-        },
-      )
-      .subscribe();
+        () => fetchConversationsData()
+      );
+    }
 
+    channel.subscribe();
     return () => {
-      if (supabase) {
-        supabase.removeChannel(channel);
-      }
+      if (supabase) supabase.removeChannel(channel);
     };
-  }, [fetchConversationsData]);
+  }, [fetchConversationsData, userRole, user?.id]);
 
-  // Actions d'attribution de dossier
+  // Sélections avec création à la volée pour les nouveaux clients
+  const handleSelectConversation = async (conv: Conversation) => {
+    if (conv.id.startsWith("new_")) {
+      setLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from("conversations")
+          .insert({
+            client_id: conv.client_id,
+            agent_id: null,
+            subject: "Prise de contact",
+            status: "open",
+          })
+          .select()
+          .single();
+
+        if (error) throw error;
+        if (data) {
+          setSelectedConversation(data);
+          toast.success("Espace de messagerie créé pour ce nouveau client.");
+          await fetchConversationsData();
+        }
+      } catch (err) {
+        toast.error("Erreur lors de l'initialisation de la conversation.");
+        console.error(err);
+      } finally {
+        setLoading(false);
+      }
+    } else {
+      setSelectedConversation(conv);
+    }
+  };
+
+  // Actions d'attribution de dossier (Mise à jour conversation + demandes devis)
   const handleAssignAgent = async (
     convId: string,
     targetAgentId: string | null,
@@ -242,17 +301,30 @@ export default function AdminMessages() {
 
       if (error) throw error;
 
+      // Synchronisation sur la table devis_requests si applicable
+      const conv = conversations.find((c) => c.id === convId);
+      if (conv) {
+        await supabase
+          .from("devis_requests")
+          .update({ assigned_to: targetAgentId })
+          .eq("client_id", conv.client_id);
+      }
+
       if (!targetAgentId) {
         toast.info("Dossier remis dans la file d'attente (non assigné).");
       } else if (targetAgentId === user?.id) {
         toast.success("Dossier assigné à vous avec succès !");
       } else {
         const assignedMember = teamMembers.find((m) => m.user_id === targetAgentId);
-        const name = assignedMember?.full_name || "le conseiller";
-        toast.success(`Dossier assigné à ${name} avec succès !`);
+        const name = assignedMember?.full_name || "le conseiller/agent";
+        toast.success(`Dossier transféré à ${name} avec succès !`);
       }
 
       await fetchConversationsData();
+      
+      if (selectedConversation?.id === convId) {
+        setSelectedConversation((prev) => prev ? { ...prev, agent_id: targetAgentId } : null);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Erreur d'attribution.";
       toast.error(msg);
@@ -276,23 +348,17 @@ export default function AdminMessages() {
 
       if (error) throw error;
 
-      if (newStatus === "archived") {
-        toast.success("Dossier archivé. La vue a été nettoyée.");
-      } else if (newStatus === "closed") {
-        toast.success("Conversation clôturée.");
-      } else {
-        toast.success("Conversation rouverte.");
-      }
+      if (newStatus === "archived") toast.success("Dossier archivé.");
+      else if (newStatus === "closed") toast.success("Conversation clôturée.");
+      else toast.success("Conversation rouverte.");
 
       await fetchConversationsData();
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : "Erreur de mise à jour du statut.";
-      toast.error(msg);
+      toast.error(err instanceof Error ? err.message : "Erreur de mise à jour.");
     }
   };
 
-  // Calcul du résumé de charge par membre du staff (Admins et SuperAdmins uniquement)
+  // Calcul du résumé de charge par membre de l'équipe (Visible Direction)
   const teamWorkload = useMemo(() => {
     const stats: Record<
       string,
@@ -309,7 +375,6 @@ export default function AdminMessages() {
       };
     });
 
-    // Dossiers non assignés
     stats["unassigned"] = {
       total: 0,
       open: 0,
@@ -319,6 +384,7 @@ export default function AdminMessages() {
     };
 
     conversations.forEach((c) => {
+      if (c.id.startsWith("new_")) return; // Exclure les nouveaux clients purs des stats
       const key = c.agent_id && stats[c.agent_id] ? c.agent_id : "unassigned";
       if (!stats[key]) {
         stats[key] = { total: 0, open: 0, archived: 0, name: "Autre", role: "none" };
@@ -350,7 +416,6 @@ export default function AdminMessages() {
   // Filtrage combiné (Recherche, Statut, Filtre SuperAdmin / Agent)
   const filteredConversations = useMemo(() => {
     return conversations.filter((conv) => {
-      // 1. Filtrage par statut
       if (filterStatus === "active") {
         if (conv.status === "archived") return false;
       } else if (filterStatus === "open") {
@@ -361,7 +426,6 @@ export default function AdminMessages() {
         if (conv.status !== "archived") return false;
       }
 
-      // 2. Filtrage par membre d'équipe (SuperAdmin ou Agent)
       if (selectedAgentFilter === "me") {
         if (conv.agent_id !== user?.id) return false;
       } else if (selectedAgentFilter === "unassigned") {
@@ -370,7 +434,6 @@ export default function AdminMessages() {
         if (conv.agent_id !== selectedAgentFilter) return false;
       }
 
-      // 3. Barre de recherche (Nom client, Email client, Sujet, Conseiller)
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const clientInfo = getClientInfo(conv.client_id);
@@ -437,7 +500,6 @@ export default function AdminMessages() {
 
   return (
     <div className="space-y-6">
-      {/* EN-TÊTE PRINCIPALE */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#0a0f1e] flex items-center gap-3">
@@ -448,7 +510,7 @@ export default function AdminMessages() {
             </span>
           </h1>
           <p className="text-gray-600 text-sm mt-1">
-            Attribution des dossiers clients, chiffrement de bout en bout et gestion de l'archivage.
+            Gestion des communications clients, transferts aux agents et chiffrement de bout en bout.
           </p>
         </div>
 
@@ -472,8 +534,7 @@ export default function AdminMessages() {
         </div>
       </div>
 
-      {/* PANNEAU SUPERADMIN : VUE D'ÉQUIPE ET RÉPARTITION DE CHARGE */}
-      {isSuperAdmin && (
+      {isDirection && (
         <div className="bg-gradient-to-r from-slate-900 via-[#0a0f1e] to-slate-900 text-white rounded-2xl p-5 shadow-lg border border-[#d4af37]/30">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-gray-800">
             <div className="flex items-center gap-3">
@@ -482,35 +543,34 @@ export default function AdminMessages() {
               </div>
               <div>
                 <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                  <span>Vue de Direction SuperAdmin</span>
+                  <span>Vue de Direction</span>
                   <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 bg-[#d4af37] text-[#0a0f1e] rounded">
-                    SuperAdmin
+                    {userRole}
                   </span>
                 </h2>
                 <p className="text-xs text-gray-400">
-                  Visualisez et filtrez les dossiers gérés exclusivement par les conseillers et administrateurs.
+                  Visualisez, qualifiez les nouveaux arrivants et transférez les dossiers aux agents de l'équipe.
                 </p>
               </div>
             </div>
 
-            {/* SÉLECTEUR DE CONSEILLER / ADMIN */}
             <div className="flex items-center gap-2">
               <span className="text-xs text-gray-300 font-medium flex items-center gap-1">
                 <Users className="w-4 h-4 text-[#d4af37]" />
-                Filtrer par conseiller :
+                Filtrer par rôle :
               </span>
               <select
                 value={selectedAgentFilter}
                 onChange={(e) => setSelectedAgentFilter(e.target.value)}
                 className="bg-gray-800 text-white text-xs border border-gray-700 rounded-xl px-3 py-2 focus:outline-none focus:border-[#d4af37] cursor-pointer"
               >
-                <option value="all">Tous les conseillers ({conversations.length})</option>
+                <option value="all">Tous les dossiers ({conversations.length})</option>
                 <option value="me">Mes dossiers assignés ({teamWorkload[user?.id || ""]?.total || 0})</option>
-                <option value="unassigned">Non assignés ({teamWorkload["unassigned"]?.total || 0})</option>
-                <optgroup label="Conseillers & Administrateurs MSF">
+                <option value="unassigned">Nouveaux / Non assignés ({teamWorkload["unassigned"]?.total || 0})</option>
+                <optgroup label="L'Équipe MSF">
                   {teamMembers.map((m) => (
                     <option key={m.user_id} value={m.user_id}>
-                      {m.full_name} ({m.role === "superadmin" ? "SuperAdmin" : "Admin"}) — {teamWorkload[m.user_id]?.open || 0} ouverts / {teamWorkload[m.user_id]?.total || 0} totaux
+                      {m.full_name} ({m.role === "superadmin" ? "S.Admin" : m.role === "admin" ? "Admin" : "Agent"}) — {teamWorkload[m.user_id]?.open || 0}/{teamWorkload[m.user_id]?.total || 0}
                     </option>
                   ))}
                 </optgroup>
@@ -518,7 +578,6 @@ export default function AdminMessages() {
             </div>
           </div>
 
-          {/* VIGNETTES RAPIDES DE CHARGE PAR CONSEILLER */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mt-4">
             <button
               onClick={() => setSelectedAgentFilter("unassigned")}
@@ -558,10 +617,12 @@ export default function AdminMessages() {
                       className={`text-[8px] font-bold px-1 rounded uppercase ${
                         m.role === "superadmin"
                           ? "bg-[#d4af37] text-black"
-                          : "bg-blue-900/60 text-blue-200"
+                          : m.role === "admin"
+                          ? "bg-blue-900/60 text-blue-200"
+                          : "bg-emerald-900/60 text-emerald-200"
                       }`}
                     >
-                      {m.role === "superadmin" ? "Super" : "Admin"}
+                      {m.role === "superadmin" ? "S.Admin" : m.role === "admin" ? "Admin" : "Agent"}
                     </span>
                   </div>
                   <div className="text-lg font-bold text-white mt-0.5">
@@ -580,15 +641,12 @@ export default function AdminMessages() {
         </div>
       )}
 
-      {/* CADRE PRINCIPAL */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[650px]">
-        {/* LISTE ET FILTRES DES CONVERSATIONS (COLONNE GAUCHE) */}
         <div
           className={`lg:col-span-4 bg-white rounded-2xl border border-gray-200 shadow-sm p-4 flex flex-col ${
             selectedConversation ? "hidden lg:flex" : "flex"
           }`}
         >
-          {/* BARRE DE RECHERCHE */}
           <div className="relative mb-3">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
             <input
@@ -600,7 +658,6 @@ export default function AdminMessages() {
             />
           </div>
 
-          {/* FILTRES PAR STATUT (AVEC ONGLET ARCHIVÉS) */}
           <div className="flex items-center gap-1.5 pb-3 mb-2 border-b border-gray-100 overflow-x-auto">
             <button
               onClick={() => setFilterStatus("active")}
@@ -609,10 +666,8 @@ export default function AdminMessages() {
                   ? "bg-[#0a0f1e] text-white"
                   : "bg-gray-100 text-gray-600 hover:bg-gray-200"
               }`}
-              title="Dossiers non archivés (Ouverts & Clôturés)"
             >
-              Actifs (
-              {conversations.filter((c) => c.status !== "archived").length})
+              Actifs ({conversations.filter((c) => c.status !== "archived").length})
             </button>
             <button
               onClick={() => setFilterStatus("open")}
@@ -641,14 +696,11 @@ export default function AdminMessages() {
                   ? "bg-purple-700 text-white"
                   : "bg-gray-100 text-gray-600 hover:bg-gray-200"
               }`}
-              title="Dossiers déjà traités et archivés"
             >
-              Archivés (
-              {conversations.filter((c) => c.status === "archived").length})
+              Archivés ({conversations.filter((c) => c.status === "archived").length})
             </button>
           </div>
 
-          {/* LISTE DES DOSSIERS */}
           <div className="flex-1 overflow-y-auto space-y-2 pr-1">
             {loading ? (
               <div className="py-12 flex flex-col items-center justify-center gap-2 text-gray-400">
@@ -658,16 +710,7 @@ export default function AdminMessages() {
             ) : filteredConversations.length === 0 ? (
               <div className="py-12 text-center px-4">
                 <FolderLock className="w-10 h-10 text-gray-300 mx-auto mb-2" />
-                <p className="text-sm font-semibold text-gray-700">
-                  Aucun dossier trouvé
-                </p>
-                <p className="text-xs text-gray-400 mt-1">
-                  {filterStatus === "archived"
-                    ? "Aucun dossier n'a été archivé."
-                    : searchQuery
-                      ? "Aucun résultat pour cette recherche."
-                      : "Aucun échange actif actuellement dans cette vue."}
-                </p>
+                <p className="text-sm font-semibold text-gray-700">Aucun dossier trouvé</p>
               </div>
             ) : (
               filteredConversations.map((conv) => {
@@ -675,18 +718,18 @@ export default function AdminMessages() {
                 const isSelected = selectedConversation?.id === conv.id;
                 const isAssignedToMe = conv.agent_id === user?.id;
                 const assignedAgentName = getAgentName(conv.agent_id);
+                const isNewUser = conv.id.startsWith("new_");
 
                 return (
                   <button
                     key={conv.id}
-                    onClick={() => setSelectedConversation(conv)}
+                    onClick={() => handleSelectConversation(conv)}
                     className={`w-full text-left p-3.5 rounded-xl border transition-all relative ${
                       isSelected
                         ? "bg-amber-50/80 border-[#d4af37] shadow-sm"
                         : "bg-white hover:bg-gray-50 border-gray-200"
                     }`}
                   >
-                    {/* EN-TÊTE DU DOSSIER : AVATAR & NOM DU CLIENT */}
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <div className="flex items-center gap-2.5 min-w-0">
                         {clientInfo.avatarUrl ? (
@@ -701,8 +744,11 @@ export default function AdminMessages() {
                           </div>
                         )}
                         <div className="truncate">
-                          <div className="text-xs font-bold text-[#0a0f1e] truncate">
+                          <div className="text-xs font-bold text-[#0a0f1e] truncate flex items-center gap-1.5">
                             {clientInfo.fullName}
+                            {isNewUser && (
+                              <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" title="Nouvel Inscrit" />
+                            )}
                           </div>
                           {clientInfo.email && (
                             <div className="text-[10px] text-gray-400 truncate">
@@ -714,18 +760,16 @@ export default function AdminMessages() {
 
                       <span
                         className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded-full flex-shrink-0 ${
-                          conv.status === "open"
+                          isNewUser
+                            ? "bg-blue-100 text-blue-800"
+                            : conv.status === "open"
                             ? "bg-emerald-100 text-emerald-800"
                             : conv.status === "archived"
-                              ? "bg-purple-100 text-purple-800"
-                              : "bg-gray-200 text-gray-600"
+                            ? "bg-purple-100 text-purple-800"
+                            : "bg-gray-200 text-gray-600"
                         }`}
                       >
-                        {conv.status === "open"
-                          ? "Ouvert"
-                          : conv.status === "archived"
-                            ? "Archivé"
-                            : "Fermé"}
+                        {isNewUser ? "Nouveau" : conv.status === "open" ? "Ouvert" : conv.status === "archived" ? "Archivé" : "Fermé"}
                       </span>
                     </div>
 
@@ -733,7 +777,6 @@ export default function AdminMessages() {
                       {conv.subject}
                     </h4>
 
-                    {/* BLOC ASSIGNATION & DATE */}
                     <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-gray-100">
                       <span className="text-gray-400 text-[10px]">
                         {formatDate(conv.updated_at || conv.created_at)}
@@ -747,15 +790,14 @@ export default function AdminMessages() {
                       ) : conv.agent_id ? (
                         <span
                           className="text-blue-800 bg-blue-50 border border-blue-200 text-[10px] font-semibold px-2 py-0.5 rounded-md flex items-center gap-1 max-w-[140px] truncate"
-                          title={`Assigné à : ${assignedAgentName}`}
                         >
                           <User className="w-3 h-3 text-blue-600 flex-shrink-0" />
                           <span className="truncate">{assignedAgentName}</span>
                         </span>
                       ) : (
                         <span className="text-orange-700 bg-orange-50 border border-orange-200 text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1">
-                          <UserX className="w-3 h-3 text-orange-500" />
-                          Non assigné
+                          {isNewUser ? <PlusCircle className="w-3 h-3 text-orange-500" /> : <UserX className="w-3 h-3 text-orange-500" />}
+                          {isNewUser ? "À contacter" : "Non assigné"}
                         </span>
                       )}
                     </div>
@@ -766,15 +808,9 @@ export default function AdminMessages() {
           </div>
         </div>
 
-        {/* ZONE DE CHAT SÉLECTIONNÉE (COLONNE DROITE) */}
-        <div
-          className={`lg:col-span-8 flex flex-col ${
-            !selectedConversation ? "hidden lg:flex" : "flex"
-          }`}
-        >
-          {selectedConversation ? (
+        <div className={`lg:col-span-8 flex flex-col ${!selectedConversation ? "hidden lg:flex" : "flex"}`}>
+          {selectedConversation && !selectedConversation.id.startsWith("new_") ? (
             <div className="flex flex-col h-full space-y-3">
-              {/* BANDEAU DE CONTEXTE ET ATTRIBUTION */}
               <div className="bg-white p-3.5 rounded-xl border border-gray-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <div className="lg:hidden">
@@ -786,7 +822,6 @@ export default function AdminMessages() {
                     </button>
                   </div>
 
-                  {/* IDENTITÉ DU CLIENT AVEC IMAGE / AVATAR */}
                   <div className="flex items-center gap-3">
                     {getClientInfo(selectedConversation.client_id).avatarUrl ? (
                       <img
@@ -818,36 +853,42 @@ export default function AdminMessages() {
                   </div>
                 </div>
 
-                {/* GESTION AVANCÉE DE L'ASSIGNATION DU DOSSIER */}
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1">
-                    <span className="text-[11px] font-medium text-gray-500">En charge :</span>
-                    <select
-                      value={selectedConversation.agent_id || ""}
-                      onChange={(e) =>
-                        handleAssignAgent(
-                          selectedConversation.id,
-                          e.target.value ? e.target.value : null,
-                        )
-                      }
-                      className="bg-transparent text-xs font-bold text-[#0a0f1e] focus:outline-none cursor-pointer"
-                    >
-                      <option value="">Non assigné (Libre)</option>
-                      {teamMembers.map((m) => (
-                        <option key={m.user_id} value={m.user_id}>
-                          {m.full_name} ({m.role === "superadmin" ? "SuperAdmin" : "Admin"}) {m.user_id === user?.id ? "— (Moi)" : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {canAssign ? (
+                    <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1">
+                      <span className="text-[11px] font-medium text-gray-500">En charge :</span>
+                      <select
+                        value={selectedConversation.agent_id || ""}
+                        onChange={(e) =>
+                          handleAssignAgent(
+                            selectedConversation.id,
+                            e.target.value ? e.target.value : null
+                          )
+                        }
+                        className="bg-transparent text-xs font-bold text-[#0a0f1e] focus:outline-none cursor-pointer"
+                      >
+                        <option value="">Non assigné (Libre)</option>
+                        {teamMembers.map((m) => (
+                          <option key={m.user_id} value={m.user_id}>
+                            {m.full_name} ({m.role === "superadmin" ? "S.Admin" : m.role === "admin" ? "Admin" : "Agent"}) {m.user_id === user?.id ? "— (Moi)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1">
+                      <span className="text-[11px] font-medium text-gray-500">En charge :</span>
+                      <span className="text-xs font-bold text-[#0a0f1e]">
+                        {teamMembers.find((m) => m.user_id === selectedConversation.agent_id)?.full_name || "Non assigné"}
+                      </span>
+                    </div>
+                  )}
 
-                  {selectedConversation.agent_id !== user?.id && (
+                  {canAssign && selectedConversation.agent_id !== user?.id && (
                     <button
-                      onClick={() =>
-                        handleAssignAgent(selectedConversation.id, user?.id || null)
-                      }
+                      onClick={() => handleAssignAgent(selectedConversation.id, user?.id || null)}
                       className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1"
-                      title="M'assigner ce dossier directement"
+                      title="M'assigner ce dossier"
                     >
                       <UserCheck className="w-3.5 h-3.5 text-[#d4af37]" />
                       <span>M'assigner</span>
@@ -856,12 +897,11 @@ export default function AdminMessages() {
                 </div>
               </div>
 
-              {/* COMPOSANT DE CHAT CHIFFRÉ */}
               <div className="flex-1 h-[580px]">
                 <EncryptedChat
                   conversation={selectedConversation}
                   currentUserId={user?.id || ""}
-                  currentUserRole={isSuperAdmin ? "superadmin" : "agent"}
+                  currentUserRole={userRole === "superadmin" ? "superadmin" : userRole === "admin" ? "admin" : "agent"}
                   partnerName={getClientInfo(selectedConversation.client_id).fullName}
                   onStatusChange={(newStatus) =>
                     handleStatusChange(selectedConversation.id, newStatus)
@@ -878,8 +918,7 @@ export default function AdminMessages() {
                 Sélectionnez un dossier ou une conversation
               </h3>
               <p className="text-xs text-gray-500 max-w-sm mt-1">
-                Choisissez un fil de discussion dans la colonne de gauche pour
-                consulter le dossier, réassigner le conseiller ou répondre au client.
+                Choisissez un fil de discussion dans la colonne de gauche. S'il s'agit d'un nouveau client sans conversation, un clic initialisera la discussion de manière sécurisée.
               </p>
             </div>
           )}

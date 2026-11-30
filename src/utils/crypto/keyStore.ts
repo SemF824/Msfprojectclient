@@ -21,7 +21,10 @@ function getDB(): Promise<IDBDatabase> {
 }
 
 /**
- * Sauvegarde une clé de façon sécurisée (IDB supporte le format natif CryptoKey)
+ * Sauvegarde une paire de clés de façon sécurisée dans IndexedDB.
+ * Enregistre à la fois sous la clé scopée par utilisateur (`${keyId}_${userId}`)
+ * et sous la clé générique (`${keyId}`) pour garantir la rétrocompatibilité
+ * et éviter toute erreur de clé introuvable lors d'appels non scopés.
  */
 export async function storeKey(
   keyId: 'ecdh' | 'ecdsa',
@@ -29,18 +32,25 @@ export async function storeKey(
   userId?: string
 ): Promise<void> {
   const db = await getDB();
-  const effectiveKey = userId ? `${keyId}_${userId}` : keyId;
   return new Promise((resolve, reject) => {
     const transaction = db.transaction([STORE_NAME], 'readwrite');
     const store = transaction.objectStore(STORE_NAME);
-    const request = store.put(keyPair, effectiveKey);
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
+
+    if (userId) {
+      store.put(keyPair, `${keyId}_${userId}`);
+    }
+    store.put(keyPair, keyId);
+
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
   });
 }
 
 /**
- * Récupère une paire de clés stockée
+ * Récupère une paire de clés stockée avec résolution multi-niveaux :
+ * 1. Clé scopée `${keyId}_${userId}` si `userId` est fourni
+ * 2. Clé générique `${keyId}`
+ * 3. Toute clé existante préfixée par `${keyId}_` sur l'appareil
  */
 export async function loadKey(
   keyId: 'ecdh' | 'ecdsa',
@@ -50,26 +60,48 @@ export async function loadKey(
   return new Promise((resolve, reject) => {
     const transaction = db.transaction([STORE_NAME], 'readonly');
     const store = transaction.objectStore(STORE_NAME);
-    
-    // Si userId est spécifié, essayer d'abord la clé scopée par utilisateur
+
+    const scanPrefixedKeys = () => {
+      const keysReq = store.getAllKeys();
+      keysReq.onsuccess = () => {
+        const allKeys = (keysReq.result || []).map((k) => String(k));
+        const matchingKey = allKeys.find((k) => k.startsWith(`${keyId}_`));
+        if (!matchingKey) {
+          resolve(null);
+          return;
+        }
+        const valReq = store.get(matchingKey);
+        valReq.onsuccess = () => resolve((valReq.result as CryptoKeyPair) || null);
+        valReq.onerror = () => reject(valReq.error);
+      };
+      keysReq.onerror = () => reject(keysReq.error);
+    };
+
+    const loadGenericOrPrefixed = () => {
+      const genericReq = store.get(keyId);
+      genericReq.onsuccess = () => {
+        if (genericReq.result) {
+          resolve(genericReq.result as CryptoKeyPair);
+        } else {
+          scanPrefixedKeys();
+        }
+      };
+      genericReq.onerror = () => reject(genericReq.error);
+    };
+
     if (userId) {
       const userRequest = store.get(`${keyId}_${userId}`);
       userRequest.onsuccess = () => {
         if (userRequest.result) {
-          resolve(userRequest.result);
+          resolve(userRequest.result as CryptoKeyPair);
         } else {
-          // Fallback sur la clé legacy globale si présente
-          const legacyRequest = store.get(keyId);
-          legacyRequest.onsuccess = () => resolve(legacyRequest.result || null);
-          legacyRequest.onerror = () => reject(legacyRequest.error);
+          loadGenericOrPrefixed();
         }
       };
       userRequest.onerror = () => reject(userRequest.error);
       return;
     }
 
-    const request = store.get(keyId);
-    request.onsuccess = () => resolve(request.result || null);
-    request.onerror = () => reject(request.error);
+    loadGenericOrPrefixed();
   });
 }
