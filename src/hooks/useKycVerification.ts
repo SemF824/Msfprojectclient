@@ -1,5 +1,5 @@
 // src/hooks/useKycVerification.ts
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase, useSupabaseAuth } from "./useSupabaseAuth";
 import type { KycStatusType } from "../types/database.types";
@@ -19,6 +19,9 @@ export function useKycVerification(targetUserId?: string): KycCheckResult {
   const { user } = useSupabaseAuth();
   const queryClient = useQueryClient();
   const [isGeneratingToken, setIsGeneratingToken] = useState(false);
+  const instanceIdRef = useRef<string>(
+    Math.random().toString(36).substring(2, 10)
+  );
 
   const effectiveUserId = targetUserId || user?.id;
 
@@ -61,13 +64,19 @@ export function useKycVerification(targetUserId?: string): KycCheckResult {
     staleTime: 1000 * 15,
   });
 
+  const refetchRef = useRef(refetch);
+  useEffect(() => {
+    refetchRef.current = refetch;
+  }, [refetch]);
+
   // Synchronisation Realtime dès que le webhook Sumsub met à jour la ligne dans `profiles`
   useEffect(() => {
     if (!supabase || !effectiveUserId) return;
     const client = supabase;
+    const channelName = `kyc-profile-watch-${effectiveUserId}-${instanceIdRef.current}`;
 
     const channel = client
-      .channel(`kyc-profile-watch-${effectiveUserId}`)
+      .channel(channelName)
       .on(
         "postgres_changes",
         {
@@ -77,8 +86,10 @@ export function useKycVerification(targetUserId?: string): KycCheckResult {
           filter: `id=eq.${effectiveUserId}`,
         },
         () => {
-          refetch();
-          queryClient.invalidateQueries({ queryKey: ["user_kyc_status", effectiveUserId] });
+          refetchRef.current();
+          queryClient.invalidateQueries({
+            queryKey: ["user_kyc_status", effectiveUserId],
+          });
         }
       )
       .subscribe();
@@ -86,7 +97,7 @@ export function useKycVerification(targetUserId?: string): KycCheckResult {
     return () => {
       client.removeChannel(channel);
     };
-  }, [effectiveUserId, refetch, queryClient]);
+  }, [effectiveUserId, queryClient]);
 
   const generateAccessToken = useCallback(async (): Promise<string> => {
     if (!supabase || !user) {
