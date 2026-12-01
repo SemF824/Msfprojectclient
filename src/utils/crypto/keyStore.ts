@@ -7,23 +7,67 @@ const STORE_NAME = "user_key_pairs";
 const inMemoryKeyStore = new Map<string, CryptoKeyPair>();
 
 /**
- * Initialise ou récupère l'instance IndexedDB
+ * Initialise ou récupère l'instance IndexedDB avec un délai d'attente
+ * pour éviter un blocage infini si le navigateur empêche l'accès au stockage.
  */
 function getDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    if (typeof indexedDB === "undefined") {
+    if (typeof window === "undefined" || typeof indexedDB === "undefined") {
       reject(new Error("IndexedDB non supporté dans cet environnement."));
       return;
     }
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = (event) => {
-      const db = (event.target as IDBOpenDBRequest).result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME);
+
+    let isResolved = false;
+
+    // Timeout de sécurité : si IndexedDB ne répond pas dans la seconde, on force l'erreur
+    // pour basculer sur le stockage en mémoire vive.
+    const timeout = setTimeout(() => {
+      if (!isResolved) {
+        isResolved = true;
+        reject(new Error("IndexedDB en attente (timeout) - Accès probablement bloqué."));
       }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    }, 1000);
+
+    try {
+      const request = indexedDB.open(DB_NAME, 1);
+      
+      request.onblocked = () => {
+        if (!isResolved) {
+          isResolved = true;
+          clearTimeout(timeout);
+          reject(new Error("IndexedDB est bloqué par le navigateur."));
+        }
+      };
+      
+      request.onupgradeneeded = (event) => {
+        const db = (event.target as IDBOpenDBRequest).result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME);
+        }
+      };
+      
+      request.onsuccess = () => {
+        if (!isResolved) {
+          isResolved = true;
+          clearTimeout(timeout);
+          resolve(request.result);
+        }
+      };
+      
+      request.onerror = () => {
+        if (!isResolved) {
+          isResolved = true;
+          clearTimeout(timeout);
+          reject(request.error || new Error("Erreur inconnue IndexedDB."));
+        }
+      };
+    } catch (err) {
+      if (!isResolved) {
+        isResolved = true;
+        clearTimeout(timeout);
+        reject(err);
+      }
+    }
   });
 }
 
