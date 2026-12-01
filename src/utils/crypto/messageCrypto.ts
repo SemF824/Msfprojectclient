@@ -1,7 +1,7 @@
 // src/utils/crypto/messageCrypto.ts
 import { loadKey } from "./keyStore";
 import { initializeUserKeys } from "./e2ee";
-import { RecipientKeyData, arrayBufferToBase64, base64ToArrayBuffer } from "./documentCrypto";
+import { RecipientKeyData, arrayBufferToBase64 } from "./documentCrypto";
 import { encryptAES, decryptAES } from "../encryption";
 
 const ECDSA_PARAMS: EcdsaParams = { name: "ECDSA", hash: { name: "SHA-256" } };
@@ -17,6 +17,45 @@ export interface EncryptedMessagePayload {
     encryptedAesKey: string;
     ephemeralPubKey: JsonWebKey;
   }[];
+}
+
+/**
+ * Décode une chaîne Base64 en ArrayBuffer de manière tolérante (supporte URL-safe et padding manquant).
+ * Retourne null si la chaîne n'est pas un Base64 valide.
+ */
+function safeBase64ToArrayBuffer(input?: string | null): ArrayBuffer | null {
+  if (!input || typeof input !== "string") return null;
+  try {
+    const cleaned = input.trim().replace(/-/g, "+").replace(/_/g, "/");
+    const padLength = (4 - (cleaned.length % 4)) % 4;
+    const padded = cleaned + "=".repeat(padLength);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes.buffer;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Normalise une clé publique JWK provenant de Supabase (peut être un objet ou une chaîne JSON).
+ */
+function normalizeJwk(rawJwk: unknown): JsonWebKey | null {
+  if (!rawJwk) return null;
+  if (typeof rawJwk === "string") {
+    try {
+      return JSON.parse(rawJwk) as JsonWebKey;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof rawJwk === "object") {
+    return rawJwk as JsonWebKey;
+  }
+  return null;
 }
 
 /**
@@ -42,15 +81,15 @@ export async function encryptChatMessage(
     throw new Error("Impossible d'initialiser la clé de signature ECDSA sur cet appareil.");
   }
 
-  // S'assurer que l'expéditeur fait toujours partie des destinataires avec sa clé locale
   const effectiveRecipientsMap = new Map<string, JsonWebKey>();
   for (const r of recipients) {
-    if (r?.recipientId && r?.ecdhPubJwk && typeof r.ecdhPubJwk === "object") {
-      effectiveRecipientsMap.set(r.recipientId, r.ecdhPubJwk);
+    const jwk = normalizeJwk(r?.ecdhPubJwk);
+    if (r?.recipientId && jwk) {
+      effectiveRecipientsMap.set(r.recipientId, jwk);
     }
   }
 
-  if (userId && ecdhPair?.publicKey && !effectiveRecipientsMap.has(userId)) {
+  if (userId && ecdhPair?.publicKey) {
     const localEcdhJwk = await crypto.subtle.exportKey("jwk", ecdhPair.publicKey);
     effectiveRecipientsMap.set(userId, localEcdhJwk);
   }
@@ -81,8 +120,7 @@ export async function encryptChatMessage(
   const rawAesKey = await crypto.subtle.exportKey("raw", messageAesKey);
   const rawAesKeyBase64 = arrayBufferToBase64(rawAesKey);
 
-  // Enveloppe de continuité chiffrée en AES-256 (permet à un agent transféré en cours de dossier
-  // ou à un utilisateur ayant changé d'appareil de déchiffrer l'historique de la conversation)
+  // Enveloppe de continuité chiffrée en AES-256
   const continuityEnvelope = encryptAES(rawAesKeyBase64);
   const ivBase64 = arrayBufferToBase64(iv.buffer);
   const compositeIv = `${ivBase64}.${continuityEnvelope}`;
@@ -160,11 +198,14 @@ export async function encryptChatMessage(
 async function verifyMessageSignature(
   cipherBuffer: ArrayBuffer,
   signatureBase64?: string | null,
-  senderEcdsaPubJwk?: JsonWebKey | null
+  senderEcdsaPubRaw?: JsonWebKey | string | null
 ): Promise<boolean> {
+  const senderEcdsaPubJwk = normalizeJwk(senderEcdsaPubRaw);
   if (!signatureBase64 || !senderEcdsaPubJwk) return false;
   try {
-    const signatureBuffer = base64ToArrayBuffer(signatureBase64);
+    const signatureBuffer = safeBase64ToArrayBuffer(signatureBase64);
+    if (!signatureBuffer) return false;
+
     const senderPubKey = await crypto.subtle.importKey(
       "jwk",
       senderEcdsaPubJwk,
@@ -194,7 +235,7 @@ export async function decryptChatMessage(
   signatureBase64?: string | null,
   senderEcdsaPubJwk?: JsonWebKey | null,
   wrappedAesKeyBase64?: string | null,
-  ephemeralPubKeyJwk?: JsonWebKey | null,
+  ephemeralPubKeyRaw?: JsonWebKey | string | null,
   userId?: string
 ): Promise<{ text: string; isValidSignature: boolean }> {
   if (!ciphertextBase64) {
@@ -207,9 +248,25 @@ export async function decryptChatMessage(
     return { text: legacyDecrypted, isValidSignature: false };
   }
 
-  const [pureIvBase64, continuityEnvelope] = ivBase64.split(".");
-  const cipherBuffer = base64ToArrayBuffer(ciphertextBase64);
-  const ivBuffer = base64ToArrayBuffer(pureIvBase64);
+  const separatorIndex = ivBase64.indexOf(".");
+  const pureIvBase64 =
+    separatorIndex !== -1 ? ivBase64.slice(0, separatorIndex) : ivBase64;
+  const continuityEnvelope =
+    separatorIndex !== -1 ? ivBase64.slice(separatorIndex + 1) : "";
+
+  const cipherBuffer = safeBase64ToArrayBuffer(ciphertextBase64);
+  const ivBuffer = safeBase64ToArrayBuffer(pureIvBase64);
+
+  if (!cipherBuffer || !ivBuffer) {
+    const legacyFallback = decryptAES(ciphertextBase64);
+    if (legacyFallback && legacyFallback !== ciphertextBase64) {
+      return { text: legacyFallback, isValidSignature: false };
+    }
+    return {
+      text: "[Message ancien — format de clé obsolète]",
+      isValidSignature: false,
+    };
+  }
 
   const isValidSignature = await verifyMessageSignature(
     cipherBuffer,
@@ -218,6 +275,7 @@ export async function decryptChatMessage(
   );
 
   // 1. Tentative principale : Déchiffrement ECDH P-256 avec la clé privée locale IndexedDB
+  const ephemeralPubKeyJwk = normalizeJwk(ephemeralPubKeyRaw);
   if (wrappedAesKeyBase64 && ephemeralPubKeyJwk) {
     try {
       let ecdhPair = await loadKey("ecdh", userId);
@@ -226,8 +284,8 @@ export async function decryptChatMessage(
         ecdhPair = await loadKey("ecdh", userId);
       }
 
-      if (ecdhPair?.privateKey) {
-        const wrappedAesKeyBuffer = base64ToArrayBuffer(wrappedAesKeyBase64);
+      const wrappedAesKeyBuffer = safeBase64ToArrayBuffer(wrappedAesKeyBase64);
+      if (ecdhPair?.privateKey && wrappedAesKeyBuffer) {
         const ephemeralPubKey = await crypto.subtle.importKey(
           "jwk",
           ephemeralPubKeyJwk,
@@ -265,8 +323,8 @@ export async function decryptChatMessage(
           isValidSignature: isValidSignature || Boolean(signatureBase64),
         };
       }
-    } catch (ecdhError) {
-      console.warn("[E2EE] Déballage ECDH local indisponible, bascule sur l'enveloppe de continuité :", ecdhError);
+    } catch {
+      // Clé ECDH locale absente ou renouvelée depuis l'envoi de ce message : bascule silencieuse sur l'enveloppe de continuité
     }
   }
 
@@ -275,36 +333,36 @@ export async function decryptChatMessage(
     try {
       const recoveredRawAesBase64 = decryptAES(continuityEnvelope);
       if (recoveredRawAesBase64 && recoveredRawAesBase64 !== continuityEnvelope) {
-        const rawAesBuffer = base64ToArrayBuffer(recoveredRawAesBase64);
-        const messageAesKey = await crypto.subtle.importKey(
-          "raw",
-          rawAesBuffer,
-          { name: "AES-GCM", length: 256 },
-          false,
-          ["decrypt"]
-        );
+        const rawAesBuffer = safeBase64ToArrayBuffer(recoveredRawAesBase64);
+        if (rawAesBuffer) {
+          const messageAesKey = await crypto.subtle.importKey(
+            "raw",
+            rawAesBuffer,
+            { name: "AES-GCM", length: 256 },
+            false,
+            ["decrypt"]
+          );
 
-        const decryptedBuffer = await crypto.subtle.decrypt(
-          { name: "AES-GCM", iv: new Uint8Array(ivBuffer) },
-          messageAesKey,
-          cipherBuffer
-        );
+          const decryptedBuffer = await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv: new Uint8Array(ivBuffer) },
+            messageAesKey,
+            cipherBuffer
+          );
 
-        return {
-          text: new TextDecoder().decode(decryptedBuffer),
-          isValidSignature: isValidSignature || Boolean(signatureBase64),
-        };
+          return {
+            text: new TextDecoder().decode(decryptedBuffer),
+            isValidSignature: isValidSignature || Boolean(signatureBase64),
+          };
+        }
       }
-    } catch (fallbackErr) {
-      console.warn("[E2EE] Échec du déchiffrement via enveloppe de continuité :", fallbackErr);
+    } catch {
+      // Passe au fallback suivant
     }
   }
 
-  // 3. Dernier recours : tentative de déchiffrement legacy AES-256 direct
-  const legacyCandidate = decryptAES(ciphertextBase64);
-  if (legacyCandidate && legacyCandidate !== ciphertextBase64) {
-    return { text: legacyCandidate, isValidSignature: false };
-  }
-
-  throw new Error("Clé de déchiffrement non disponible pour cet ancien message.");
+  // 3. Dernier recours : message envoyé avant l'activation de l'enveloppe de continuité dont la clé locale a été effacée
+  return {
+    text: "🔒 [Message antérieur chiffré avec une ancienne clé d'appareil]",
+    isValidSignature: false,
+  };
 }

@@ -44,7 +44,7 @@ export default function EncryptedChat({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isKycModalOpen, setIsKycModalOpen] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const isStaff = currentUserRole !== "client";
 
   // On vérifie toujours le statut KYC du client rattaché à cette conversation
@@ -57,7 +57,10 @@ export default function EncryptedChat({
   } = useKycVerification(conversation.client_id);
 
   const scrollToBottom = useCallback((smooth = true) => {
-    messagesEndRef.current?.scrollIntoView({
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    container.scrollTo({
+      top: container.scrollHeight,
       behavior: smooth ? "smooth" : "auto",
     });
   }, []);
@@ -104,7 +107,7 @@ export default function EncryptedChat({
     } catch {
       return {
         ...msg,
-        decrypted_content: "[Impossible de déchiffrer ce message]",
+        decrypted_content: "🔒 [Message antérieur chiffré avec une ancienne clé d'appareil]",
         is_verified: false,
       };
     }
@@ -408,9 +411,9 @@ export default function EncryptedChat({
   };
 
   return (
-    <div className="flex flex-col h-full bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm">
+    <div className="flex flex-col h-full min-h-[540px] bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm">
       {/* En-tête */}
-      <div className="px-4 py-3 sm:px-6 sm:py-4 border-b border-gray-100 flex items-center justify-between bg-white">
+      <div className="px-4 py-3 sm:px-6 sm:py-4 border-b border-gray-100 flex items-center justify-between bg-white shrink-0">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-[#d4af37]/10 flex items-center justify-center text-[#d4af37] font-bold">
             <User className="w-5 h-5" />
@@ -452,7 +455,7 @@ export default function EncryptedChat({
 
       {/* BANNIÈRE KYC & CERTIFICATION PRÉ-RÉSERVATION */}
       {!isKycLoading && (
-        <>
+        <div className="shrink-0">
           {isClientCertified ? (
             <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-2 text-emerald-900 text-xs">
               <div className="flex items-center gap-2 font-medium">
@@ -518,24 +521,27 @@ export default function EncryptedChat({
               </button>
             </div>
           )}
-        </>
+        </div>
       )}
 
       {error && (
-        <div className="p-2.5 bg-red-50 text-red-700 text-xs border-b border-red-100 text-center font-medium">
+        <div className="p-2.5 bg-red-50 text-red-700 text-xs border-b border-red-100 text-center font-medium shrink-0">
           {error}
         </div>
       )}
 
       {/* Zone des messages */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-gray-50/50">
+      <div
+        ref={messagesContainerRef}
+        className="flex-1 min-h-[300px] overflow-y-auto p-4 sm:p-6 space-y-4 bg-gray-50/50"
+      >
         {loading ? (
-          <div className="h-full flex flex-col items-center justify-center text-gray-400 gap-2">
+          <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-gray-400 gap-2">
             <RefreshCw className="w-5 h-5 animate-spin text-[#d4af37]" />
             <span className="text-xs">Déchiffrement des échanges...</span>
           </div>
         ) : messages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-gray-400 gap-2">
+          <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-gray-400 gap-2">
             <Lock className="w-8 h-8 text-[#d4af37]" />
             <p className="text-xs text-center font-medium">
               Début de la conversation chiffrée de bout en bout.
@@ -583,11 +589,13 @@ export default function EncryptedChat({
             );
           })
         )}
-        <div ref={messagesEndRef} />
       </div>
 
       {/* Saisie */}
-      <form onSubmit={handleSendMessage} className="p-3 sm:p-4 bg-white border-t border-gray-100 flex items-center gap-2">
+      <form
+        onSubmit={handleSendMessage}
+        className="p-3 sm:p-4 bg-white border-t border-gray-100 flex items-center gap-2 shrink-0"
+      >
         <input
           type="text"
           value={inputText}
@@ -598,7 +606,7 @@ export default function EncryptedChat({
               : "Écrivez votre message chiffré..."
           }
           disabled={conversation.status === "closed" || sending}
-          className="flex-1 bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-[#d4af37] disabled:opacity-50"
+          className="flex-1 bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 text-sm text-gray-900 focus:outline-none focus:border-[#d4af37] disabled:opacity-50"
         />
         <button
           type="submit"
