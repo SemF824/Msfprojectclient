@@ -8,7 +8,7 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-// Cache en mémoire pour éviter d'interroger le Vault Postgres à chaque requête
+// Cache en mémoire pour réduire les lectures SQL vers le Vault Supabase
 const secretsCache: Record<string, { value: string; expiresAt: number }> = {};
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -22,7 +22,7 @@ async function getSecretFromVaultOrEnv(supabaseAdmin: any, secretName: string): 
     return secretsCache[secretName].value;
   }
 
-  // 1. Tenter la lecture depuis le Vault Supabase (via la fonction get_vault_secret)
+  // 1. Lecture chiffrée depuis le Vault Supabase (PostgreSQL pgsodium)
   try {
     const { data, error } = await supabaseAdmin.rpc("get_vault_secret", {
       secret_name: secretName,
@@ -33,10 +33,10 @@ async function getSecretFromVaultOrEnv(supabaseAdmin: any, secretName: string): 
       return cleaned;
     }
   } catch (_e) {
-    // Si la fonction RPC n'est pas trouvée ou échoue, fallback sur l'environnement
+    // Si la fonction RPC échoue, bascule sur la variable d'environnement
   }
 
-  // 2. Fallback sur variable d'environnement si disponible
+  // 2. Fallback direct sur variable d'environnement
   const envVal = Deno.env.get(secretName);
   if (envVal && envVal.trim().length > 0) {
     const cleaned = sanitizeSecret(envVal);
@@ -155,7 +155,6 @@ serve(async (req: Request) => {
       });
     }
 
-    // Client admin pour interroger le Vault en toute sécurité
     const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
     const appToken = await getSecretFromVaultOrEnv(supabaseAdmin, "SUMSUB_APP_TOKEN");
@@ -175,58 +174,45 @@ serve(async (req: Request) => {
       );
     }
 
-    // Liste ordonnée des niveaux KYC à tenter (le niveau configuré, puis les standards Sumsub)
-    const candidateLevels = Array.from(
-      new Set(
-        [configuredLevel, "kyc-identity-and-phone", "basic-kyc-level"].filter(
-          (lvl): lvl is string => Boolean(lvl && lvl.trim().length > 0)
-        )
-      )
+    // Ciblage strict et direct du niveau msf-id-and-phone
+    const targetLevel = configuredLevel && configuredLevel.trim().length > 0
+      ? configuredLevel.trim()
+      : "msf-id-and-phone";
+
+    console.info(`[Sumsub Token Request] Utilisateur: ${user.id} | Niveau: "${targetLevel}"`);
+
+    const attempt = await requestSumsubSdkToken(
+      appToken,
+      secretKey,
+      user.id,
+      user.email,
+      targetLevel
     );
 
-    let lastErrorText = "";
-    let lastStatus = 502;
-
-    for (const levelName of candidateLevels) {
-      const attempt = await requestSumsubSdkToken(
-        appToken,
-        secretKey,
-        user.id,
-        user.email,
-        levelName
+    if (attempt.ok && attempt.token) {
+      console.info(`[Sumsub Token Success] Jeton généré avec succès pour le niveau: "${targetLevel}"`);
+      return new Response(
+        JSON.stringify({
+          token: attempt.token,
+          userId: user.id,
+          levelName: targetLevel,
+        }),
+        {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        }
       );
-
-      if (attempt.ok && attempt.token) {
-        return new Response(
-          JSON.stringify({
-            token: attempt.token,
-            userId: user.id,
-            levelName,
-          }),
-          {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          }
-        );
-      }
-
-      lastStatus = attempt.status;
-      lastErrorText = attempt.errorText || "Erreur inconnue Sumsub";
-      console.error(`[Sumsub Token Error] Level="${levelName}" Status=${attempt.status}:`, lastErrorText);
-
-      // Si l'erreur est 401/403 (App Token ou signature invalide), inutile de tester un autre levelName
-      if (attempt.status === 401 || attempt.status === 403) {
-        break;
-      }
     }
+
+    console.error(`[Sumsub Token Error] HTTP ${attempt.status}:`, attempt.errorText);
 
     return new Response(
       JSON.stringify({
-        error: `Échec Sumsub (HTTP ${lastStatus})`,
-        details: lastErrorText,
+        error: `Échec Sumsub (HTTP ${attempt.status})`,
+        details: attempt.errorText,
       }),
       {
-        status: 502,
+        status: attempt.status === 404 ? 404 : 502,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       }
     );
