@@ -15,6 +15,11 @@ export interface KycCheckResult {
   generateAccessToken: () => Promise<string>;
 }
 
+interface EdgeFunctionErrorPayload {
+  error?: string;
+  details?: string;
+}
+
 export function useKycVerification(targetUserId?: string): KycCheckResult {
   const { user } = useSupabaseAuth();
   const queryClient = useQueryClient();
@@ -120,7 +125,28 @@ export function useKycVerification(targetUserId?: string): KycCheckResult {
       });
 
       if (error) {
-        throw new Error(error.message || "Impossible de générer le jeton Sumsub.");
+        let detailedMessage = error.message || "Impossible de générer le jeton Sumsub.";
+        if ("context" in error && error.context instanceof Response) {
+          try {
+            const payload = (await error.context.clone().json()) as EdgeFunctionErrorPayload;
+            if (payload.error && payload.details) {
+              detailedMessage = `${payload.error} : ${payload.details}`;
+            } else if (payload.error) {
+              detailedMessage = payload.error;
+            }
+          } catch {
+            try {
+              const rawText = await error.context.clone().text();
+              if (rawText.trim().length > 0) {
+                detailedMessage = `Erreur serveur (${error.context.status}) : ${rawText.slice(0, 200)}`;
+              }
+            } catch {
+              // Conserver le message par défaut
+            }
+          }
+        }
+        console.error("[KYC Token Error]", detailedMessage);
+        throw new Error(detailedMessage);
       }
 
       if (!data?.token) {
