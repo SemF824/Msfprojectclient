@@ -129,7 +129,19 @@ export function KycVerificationModal({
                   adaptIframeHeight: true,
                 }}
                 onMessage={(type: string, payload: unknown) => {
-                  console.log("[Sumsub SDK Event]", type, payload);
+                  // Filtre strict pour désamorcer la pollution de console (resize constant)
+                  const ignoredEvents = [
+                    "idCheck.onResize",
+                    "idCheck.onReady",
+                    "idCheck.onInitialized",
+                    "idCheck.onStepInitiated",
+                    "idCheck.onApplicantLoaded",
+                  ];
+                  
+                  if (!ignoredEvents.includes(type)) {
+                    console.log("[Sumsub SDK Event]", type, payload);
+                  }
+                  
                   if (type === "idCheck.onApplicantSubmitted") {
                     toast.info("Dossier soumis avec succès. Analyse en cours...");
                     refetchStatus();

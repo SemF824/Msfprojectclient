@@ -21,6 +21,8 @@ import {
   BadgeCheck,
 } from "lucide-react";
 
+type UIMessage = EncryptedMessage & { is_pending?: boolean };
+
 interface EncryptedChatProps {
   conversation: Conversation;
   currentUserId: string;
@@ -38,10 +40,9 @@ export default function EncryptedChat({
   partnerName = "Conseiller MSF",
   onStatusChange,
 }: EncryptedChatProps) {
-  const [messages, setMessages] = useState<EncryptedMessage[]>([]);
+  const [messages, setMessages] = useState<UIMessage[]>([]);
   const [inputText, setInputText] = useState("");
   const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isKycModalOpen, setIsKycModalOpen] = useState(false);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -83,7 +84,7 @@ export default function EncryptedChat({
     msg: any,
     accessKeyMap: Record<string, any>,
     publicKeysMap: Record<string, any>
-  ): Promise<EncryptedMessage> => {
+  ): Promise<UIMessage> => {
     const accessKey = accessKeyMap[msg.id];
     const senderPubKey = publicKeysMap[msg.sender_id];
 
@@ -273,24 +274,39 @@ export default function EncryptedChat({
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const cleanText = inputText.trim();
-    if (!cleanText || sending || !supabase) return;
+    if (!cleanText || !supabase) return;
 
     if (conversation.status === "closed" || conversation.status === "archived") {
       setError("Cette conversation est clôturée ou archivée.");
       return;
     }
 
-    setSending(true);
     setError(null);
+    setInputText(""); // Vidage immédiat pour libérer l'utilisateur
 
-    try {
-      // 0. S'assurer que les clés E2EE de l'expéditeur sont initialisées et synchronisées
+    // 0. Création du message temporaire pour une interface réactive
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+    const tempMsg: UIMessage = {
+      id: tempId,
+      conversation_id: conversation.id,
+      sender_id: currentUserId,
+      sender_role: currentUserRole,
+      content_encrypted: "",
+      iv: "",
+      signature: "",
+      created_at: new Date().toISOString(),
+      is_read: false,
+      decrypted_content: cleanText,
+      is_verified: true,
+      is_pending: true, // Statut d'attente d'envoi activé
+    };
+
+    setMessages((prev) => [...prev, tempMsg]);
+    setTimeout(() => scrollToBottom(true), 50);
+
+    // Encapsulation de la logique réseau pure
+    const sendLogic = async () => {
       const localKeys = await ensureUserE2EEKeysReady(supabase, currentUserId);
-
-      // 1. Détermination des destinataires :
-      // - Le client et l'expéditeur
-      // - Les Admins et SuperAdmins
-      // - L'Agent UNIQUEMENT si la conversation lui a été transférée (conversation.agent_id)
       const recipientIds = new Set<string>([currentUserId, conversation.client_id]);
       if (conversation.agent_id) {
         recipientIds.add(conversation.agent_id);
@@ -325,14 +341,8 @@ export default function EncryptedChat({
         });
       }
 
-      // 2. Chiffrement E2EE & Signature ECDSA
-      const encrypted = await encryptChatMessage(
-        cleanText,
-        recipients,
-        currentUserId
-      );
+      const encrypted = await encryptChatMessage(cleanText, recipients, currentUserId);
 
-      // 3. Insertion du message
       const { data: insertedMsg, error: insertErr } = await supabase
         .from("messages")
         .insert({
@@ -349,7 +359,6 @@ export default function EncryptedChat({
 
       if (insertErr) throw insertErr;
 
-      // 4. Insertion des clés d'accès par destinataire
       if (encrypted.accessKeys.length > 0) {
         const accessKeyRows = encrypted.accessKeys.map((ak) => ({
           message_id: insertedMsg.id,
@@ -375,27 +384,40 @@ export default function EncryptedChat({
         .update({ updated_at: new Date().toISOString() })
         .eq("id", conversation.id);
 
-      setInputText("");
+      return insertedMsg;
+    };
 
-      const addedMsg: EncryptedMessage = {
-        ...insertedMsg,
-        decrypted_content: cleanText,
-        is_verified: true,
-      };
+    // Tâche de fond asynchrone persistante (Style WhatsApp)
+    (async () => {
+      let success = false;
+      let attempts = 0;
+      
+      while (!success) {
+        try {
+          // Timeout limitant l'appel pour ne pas bloquer infiniment sur des sockets gelés
+          const timeoutLogic = new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error("Timeout d'envoi réseau")), 15000)
+          );
 
-      setMessages((prev) => {
-        if (prev.some((m) => m.id === addedMsg.id)) return prev;
-        return [...prev, addedMsg];
-      });
-      setTimeout(() => scrollToBottom(true), 50);
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : "Erreur lors de l'envoi du message.";
-      console.error("Erreur envoi message :", err);
-      setError(msg);
-    } finally {
-      setSending(false);
-    }
+          const insertedMsg = await Promise.race([sendLogic(), timeoutLogic]);
+
+          // Si on arrive ici, l'envoi est validé. On remplace le message provisoire et retire le flag 'pending'.
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === tempId
+                ? { ...insertedMsg, decrypted_content: cleanText, is_verified: true, is_pending: false }
+                : msg
+            )
+          );
+          success = true;
+        } catch (err: unknown) {
+          attempts++;
+          console.warn(`[EncryptedChat] Échec réseau (tentative ${attempts}). Retentative automatique dans 3s...`, err);
+          // On attend 3 secondes avant de relancer l'envoi discrètement en arrière-plan
+          await new Promise((r) => setTimeout(r, 3000));
+        }
+      }
+    })();
   };
 
   const formatMessageTime = (dateStr: string) => {
@@ -570,17 +592,19 @@ export default function EncryptedChat({
                       isMe ? "text-gray-400" : "text-gray-400"
                     }`}
                   >
-                    {msg.is_verified && (
+                    {msg.is_verified && !msg.is_pending && (
                       <span className="flex items-center text-emerald-500 font-medium mr-1" title="Signature vérifiée">
                         <ShieldCheck className="w-3 h-3 mr-0.5" /> Signé
                       </span>
                     )}
                     <span>{formatMessageTime(msg.created_at)}</span>
                     {isMe && (
-                      msg.is_read ? (
-                        <CheckCheck className="w-3.5 h-3.5 text-[#d4af37]" />
+                      msg.is_pending ? (
+                        <Clock className="w-3.5 h-3.5 text-gray-400" title="En attente d'envoi réseau..." />
+                      ) : msg.is_read ? (
+                        <CheckCheck className="w-3.5 h-3.5 text-[#d4af37]" title="Lu par le destinataire" />
                       ) : (
-                        <Check className="w-3.5 h-3.5" />
+                        <Check className="w-3.5 h-3.5 text-gray-400" title="Envoyé" />
                       )
                     )}
                   </div>
@@ -605,19 +629,15 @@ export default function EncryptedChat({
               ? "Cette conversation est clôturée."
               : "Écrivez votre message chiffré..."
           }
-          disabled={conversation.status === "closed" || sending}
+          disabled={conversation.status === "closed"}
           className="flex-1 bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 text-sm text-gray-900 focus:outline-none focus:border-[#d4af37] disabled:opacity-50"
         />
         <button
           type="submit"
-          disabled={!inputText.trim() || sending || conversation.status === "closed"}
+          disabled={!inputText.trim() || conversation.status === "closed"}
           className="bg-[#d4af37] hover:bg-[#c29f30] text-[#0a0f1e] font-bold p-2.5 rounded-xl disabled:opacity-40 transition-colors flex items-center justify-center"
         >
-          {sending ? (
-            <RefreshCw className="w-5 h-5 animate-spin" />
-          ) : (
-            <Send className="w-5 h-5" />
-          )}
+          <Send className="w-5 h-5" />
         </button>
       </form>
 
