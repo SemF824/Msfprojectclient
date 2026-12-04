@@ -6,7 +6,8 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite",
-    "migrate:encrypt-devis": "npx tsx scripts/migrate-encrypt-devis.ts"
+    "migrate:encrypt-devis": "npx tsx scripts/migrate-encrypt-devis.ts",
+    "graphify": "graphify extract . --code-only && graphify export obsidian && graphify export wiki"
   },
   "dependencies": {
     "@radix-ui/react-accordion": "1.2.3",
