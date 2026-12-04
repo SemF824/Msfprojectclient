@@ -84,3 +84,9 @@ VERIFICATIONS.md
 URLS_REFERENCE.md
 analyze-repo.ts
 chat-repo.ts
+# --- GRAPHIFY & OBSIDIAN ---
+.obsidian/
+graphify-out/cache/
+graphify-out/.graphify_*
+graphify-out/.cloud-cta-shown
+graphify-out/
